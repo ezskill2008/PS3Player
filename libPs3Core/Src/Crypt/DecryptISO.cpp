@@ -1,11 +1,10 @@
-#include <libPs3Decrypt/Include/DecryptISO.h>
-#include <libPs3Decrypt/Src/ReadFile.h>
+#include <libPs3Core/Include/Crypt/DecryptISO.h>
+#include <libPs3Core/Include/IO/File.h>
 
 #include <filesystem>
 #include <bcrypt.h>
 #include <unordered_map>
 
-#pragma comment(lib, "libPs3Core.lib")
 #pragma comment(lib, "bcrypt.lib")
 
 struct DiskRegion {
@@ -27,7 +26,7 @@ struct DirNode {
 };
 
 struct IsoDisk_T {
-	HANDLE				file{};
+	File				file{};
 	size_t				fileSize{};
 	uint32_t			sectorCount{};
 	uint32_t			regionCount{};
@@ -213,36 +212,31 @@ bool
 LpsReadKey(
 	const char* keyFile,
 	CryptKey& key) {
-	HANDLE h{ openForRead(keyFile) };
-	if (h == INVALID_HANDLE_VALUE) return false;
+	const uint64_t sz{ LpsGetFileSize(keyFile) };
+	if (sz != ISO_KEY_SIZE && sz != ISO_KEY_SIZE * 2)
+		return false;
 
-	LARGE_INTEGER sz{};
-	uint8_t buf[64]{};
-	bool ok = false;
+	FileHandle f;
+	if (!f.Open(keyFile))
+		return false;
 
-	if (GetFileSizeEx(h, &sz) && sz.QuadPart >= ISO_KEY_SIZE && sz.QuadPart <= sizeof(buf)) {
-		const DWORD len = static_cast<DWORD>(sz.QuadPart);
-		DWORD got{ 0 };
-		if (ReadFile(h, buf, len, &got, nullptr) && got == len) {
-			if (len == ISO_KEY_SIZE) {
-				memcpy(key.bytes, buf, ISO_KEY_SIZE);
-				ok = true;
-			}
-			else {
-				ok = true;
-				for (int i = 0; i < ISO_KEY_SIZE && ok; ++i) {
-					const int hi{ hexVal(char(buf[i * 2])) };
-					const int lo{ hexVal(char(buf[i * 2 + 1])) };
-					if (hi < 0 || lo < 0) ok = false;
-					else key.bytes[i] = uint8_t((hi << 4) | lo);
-				}
-			}
-		}
+	uint8_t buf[ISO_KEY_SIZE * 2]{};
+	if (!LpsReadFileAt(f.Get(), 0, buf, sz))
+		return false;
+
+	if (sz == ISO_KEY_SIZE) {
+		memcpy(key.bytes, buf, ISO_KEY_SIZE);
+		return true;
 	}
 
-	CloseHandle(h);
-	
-	return ok;
+	for (int i = 0; i < ISO_KEY_SIZE; ++i) {
+		const int hi{ LcHexVal(char(buf[i * 2])) };
+		const int lo{ LcHexVal(char(buf[i * 2 + 1])) };
+		if (hi < 0 || lo < 0)
+			return false;
+		key.bytes[i] = uint8_t((hi << 4) | lo);
+	}
+	return true;
 }
 
 bool
@@ -254,21 +248,25 @@ LpsLoadDisk(
 	IsoDisk_T* d{ new NOTHROW IsoDisk_T() };
 	if (!d) return false;
 
-	d->file = openForRead(path);
-	if (d->file == INVALID_HANDLE_VALUE) { delete d; return false; }
+	auto fail = [&]() {
+		if (d->file) LpsCloseFile(d->file);
+		delete d;
+		return false;
+		};
 
-	LARGE_INTEGER sz{};
-	if (!GetFileSizeEx(d->file, &sz) || sz.QuadPart < ISO_SECTOR_SIZE) {
-		CloseHandle(d->file); delete d; return false;
-	}
+	const uint64_t fileSize{ LpsGetFileSize(path) };
+	if (fileSize < ISO_SECTOR_SIZE)
+		return fail();
 
-	d->fileSize = static_cast<uint64_t>(sz.QuadPart);
-	d->sectorCount = static_cast<uint32_t>(d->fileSize / ISO_SECTOR_SIZE);
+	if (!LpsOpenFileForRead(path, d->file))
+		return fail();
+
+	d->fileSize = fileSize;
+	d->sectorCount = static_cast<uint32_t>(fileSize / ISO_SECTOR_SIZE);
 
 	uint8_t sector0[ISO_SECTOR_SIZE];
-	if (!readAt(d->file, 0, sector0, sizeof(sector0))) {
-		CloseHandle(d->file); delete d; return false;
-	}
+	if (!LpsReadFileAt(d->file, 0, sector0, sizeof(sector0)))
+		return fail();
 
 	// All header fields are big-endian. A count of 0 (or an implausible one)
 	// means sector 0 is the ISO9660 system area, i.e. an already decrypted image.
@@ -307,8 +305,8 @@ LpsReleaseDisk(
 	IsoDisk& disk) {
 	if (!disk) return;
 
-	if (disk->file != INVALID_HANDLE_VALUE)
-		CloseHandle(disk->file);
+	if (disk->file)
+		LpsCloseFile(disk->file);
 	if (disk->key) BCryptDestroyKey(disk->key);
 	if (disk->alg) BCryptCloseAlgorithmProvider(disk->alg, 0);
 
@@ -324,7 +322,7 @@ LpsReadSectors(
 	void* out) {
 	if (!disk || !out || uint64_t(lba) + count > disk->sectorCount) return false;
 
-	if (!readAt(disk->file, uint64_t(lba) * ISO_SECTOR_SIZE, out,
+	if (!LpsReadFileAt(disk->file, uint64_t(lba) * ISO_SECTOR_SIZE, static_cast<uint8_t*>(out),
 		size_t(count) * ISO_SECTOR_SIZE))
 		return false;
 
@@ -336,6 +334,7 @@ LpsReadSectors(
 		if (!disk->key) return false;
 		if (!decryptSector(disk, lba + i, p)) return false;
 	}
+
 	return true;
 }
 

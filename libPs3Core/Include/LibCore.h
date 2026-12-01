@@ -6,12 +6,13 @@
 
 #define DUMP_ERROR LcLogError(__FILE__, __FUNCTION__, __LINE__);
 
-CORE_API void LcLogError(
+
+void LcLogError(
 	const char* file,
 	const char* function,
 	size_t line);
 
-CORE_API bool LcWriteFile(
+LPS_API bool LcWriteFile(
 	const char* file,
 	const uint8_t* const data,
 	size_t length);
@@ -108,7 +109,27 @@ LcLe64(const uint8_t* const p) {
 		(uint64_t(p[6]) << 48) | (uint64_t(p[7]) << 56);
 }
 
-constexpr uint64_t
+inline int
+LcHexVal(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+inline bool
+LcParseHex(const char* s, uint8_t* out, size_t bytes) {
+	for (size_t i{ 0 }; i < bytes; ++i) {
+		const int hi{ LcHexVal(s[i * 2]) };
+		const int lo{ LcHexVal(s[i * 2 + 1]) };
+		if (hi < 0 || lo < 0) return false;
+		out[i] = uint8_t((hi << 4) | lo);
+	}
+
+	return true;
+}
+
+constexpr inline uint64_t
 LcBit(unsigned n) { 
 	return 1ULL << n; 
 }

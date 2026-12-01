@@ -12,8 +12,6 @@
 // Functions in this dll should be prefixed with Lc
 // Functions in other submodules should be prefixed with Lps
 
-#define CORE_API __declspec(dllexport)
-
 #if LPS3_BUILDING_DLL
 #define LPS_API __declspec(dllexport)
 #else

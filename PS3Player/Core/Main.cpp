@@ -5,8 +5,8 @@
 #include <PS3Player/Emu/PPU.h>
 #include <PS3Player/Emu/PPUInstructions.h>
 
-#include <libPs3Decrypt/Include/DecryptISO.h>
-#include <libPs3Decrypt/Include/DecryptSELF.h>
+#include <libPs3Core/Include/Crypt/Self.h>
+#include <libPs3Core/Include/Crypt/DecryptISO.h>
 
 #pragma comment(lib, "libPs3Core.lib")
 #pragma comment(lib, "libPs3Decrypt.lib")
@@ -86,25 +86,24 @@ int main() {
 	// got == eboot.size(), and eboot[0..3] should be 53 43 45 00 ("SCE\0")
 	LpsCloseFile(f);
 
-	SelfKeys keys{};
+	KeyStorage keyStorage{};
 
 #if COMPUTER
-	if (!LpsLoadSelfKeys("D:\\code\\PS3Content\\keys.txt", keys))
+	if (!LpsLoadKeyStorage("D:\\code\\PS3Content\\keys.txt", keyStorage))
 		return -1;
 #else
-	if (!LpsLoadSelfKeys("D:\\keys.txt", keys))
+	if (!LpsLoadKeyStorage("D:\\keys.txt", keyStorage))
 		return -1;
 #endif
 
 	size_t elfSize{ 0 };
-	if (!LpsSelfToElf(keys, eboot.data(), eboot.size(), nullptr, 0, elfSize))
-		return -1;
+	LpsSelfToElf(keyStorage, eboot.data(), eboot.size(), nullptr, 0, elfSize);
 
 	std::vector<uint8_t> elf(elfSize);
-	if (!LpsSelfToElf(keys, eboot.data(), eboot.size(), elf.data(), elf.size(), elfSize))
+	if (!LpsSelfToElf(keyStorage, eboot.data(), eboot.size(), elf.data(), elf.size(), elfSize))
 		return -1;
 
-	LpsReleaseSelfKeys(keys);
+	LpsUnloadKeyStorage(keyStorage);
 
 	GuestMem      mem{};
 	Elf64_Program prg{};

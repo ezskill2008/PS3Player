@@ -389,6 +389,6 @@ struct InstData {
 	InstOperand		operands[5]{};
 };
 
-CORE_API bool DecodeInstruction(
+bool DecodeInstruction(
 	const InstField& instField,	//In
 	InstData& inst);			//Out

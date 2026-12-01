@@ -49,3 +49,13 @@ enum class SegmentId {
 	SpkgHdr = 0x501,
 	Ps3Swu2 = 0x601,
 };
+
+struct SceHeader {				   // 0x20 bytes
+	uint32_t		magic;         // "SCE\0" = 0x53434500
+	uint32_t		version;       // 2
+	uint16_t		keyRevision;   // selects which key set decrypts the metadata
+	uint16_t		headerType;    // 1 = SELF, 2 = RVK, 3 = PKG, 4 = SPP
+	uint32_t		metadataOffset;// relative to the end of this 0x20 header
+	uint64_t		headerLen;
+	uint64_t		dataLen;
+};
