@@ -5,7 +5,7 @@
 #include <PS3Player/Emu/PPU.h>
 #include <PS3Player/Emu/PPUInstructions.h>
 
-#include <libPs3Core/Include/Crypt/Self.h>
+#include <libPs3Core/Include/Crypt/DecryptSelf.h>
 #include <libPs3Core/Include/Crypt/DecryptISO.h>
 
 #pragma comment(lib, "libPs3Core.lib")

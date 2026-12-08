@@ -147,7 +147,7 @@ LpsIsFileOpen(
 	return file->handle != 0 && file->handle != INVALID_HANDLE_VALUE;
 }
 
-size_t
+uint64_t
 LpsGetFileSize(
 	const char* path) {
 	return std::filesystem::file_size(path);

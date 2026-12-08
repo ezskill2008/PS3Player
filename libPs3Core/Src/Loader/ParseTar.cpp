@@ -1,6 +1,42 @@
-#include <Src/TarLoader.h>
+#include <libPs3Core/Include/Loader/ParseTar.h>
 
-#include <iostream>
+#include <memory>
+#include <vector>
+
+#define TMAGIC   "ustar "
+#define TMAGLEN  6
+#define TVERSION "00"
+#define TVERSLEN 2
+
+enum class TarTypeFlag {
+	REGTYPE = '0',          // regular file
+	AREGTYPE = '\0',        // regular file
+	LNKTYPE = '1',          // link
+	SYMTYPE = '2',          // symbolic link
+	CHRTYPE = '3',          // character special
+	BLKTYPE = '4',          // block special
+	DIRTYPE = '5',          // directory
+	FIFOTYPE = '6',         // FIFO special
+	CONTTYPE = '7',         // contiguous; treated as a regular file
+	XHDTYPE = 'x',          // Extended header referring to the next file in the archive
+	XGLTYPE = 'g'           // Global extended header
+};
+
+enum class TarMode {
+	TSUID = 04000,			// set UID on execution
+	TSGID = 02000,			// set GID on execution
+	TSVTX = 01000,			// reserved
+	// file permissions
+	TUREAD = 00400,			// read by owner
+	TUWRITE = 00200,        // write by owner
+	TUEXEC = 00100,			// execute/search by owner
+	TGREAD = 00040,			// read by group
+	TGWRITE = 00020,        // write by group
+	TGEXEC = 00010,			// execute/search by group
+	TOREAD = 00004,			// read by other
+	TOWRITE = 00002,        // write by other
+	TOEXEC = 00001			// execute/search by other
+};
 
 typedef struct PosixHeader {					 // byte offsets
 	char				name[100];               //   0
@@ -22,7 +58,35 @@ typedef struct PosixHeader {					 // byte offsets
 	uint8_t				_pad[12];
 } PosixHeader;
 
-static_assert(sizeof(PosixHeader) == 512);
+typedef struct TarHeader {
+	char				name[100];
+	uint32_t			mode;
+	uint32_t			uid;
+	uint32_t			gid;
+	uint64_t			size;
+	uint64_t			mtime;
+	uint32_t			chksum;
+	char				typeflag;
+	char				linkname[100];
+	char				magic[6];
+	uint8_t				version;
+	char				uname[32];
+	char				gname[32];
+	uint64_t			devmajor;
+	uint64_t			devminor;
+	char				prefix[155];
+} TarHeader;
+
+typedef struct TarEntry {
+	TarHeader			header{};
+	uint64_t			offset{};
+} TarEntry;
+
+typedef struct TarFile_T {
+	uint8_t*				base{};
+	uint64_t				size{};
+	std::vector<TarEntry>	entries{};
+} TarFile_T;
 
 uint64_t
 parseOctal(const char* str, size_t length) {
@@ -53,7 +117,7 @@ parseOctal(const char* str, size_t length) {
 
 bool
 parseTarHeader(
-	const uint8_t* const tar, 
+	const uint8_t* const tar,
 	TarHeader& hdr) {
 	if (!tar)
 		return false;
@@ -85,17 +149,22 @@ parseTarHeader(
 }
 
 bool
-ParseTarFile(
-	const std::vector<uint8_t>& tar,
-	std::vector<TarEntry>& entries) {
-	if (!tar.data() || tar.size() < sizeof(PosixHeader))
-		return false;
+LpsTarLoadFromMemory(
+	uint8_t* const memory,
+	uint64_t maxSize,
+	TarFile& tar) {
+	if (!(memory && maxSize)) return false;
+
+	TarFile_T* temp{ new NOTHROW TarFile_T() };
+	if (!temp) return false;
+
+	temp->base = memory;
+	temp->size = maxSize;
 
 	uint64_t offset{ 0 };
-	const uint8_t* const base{ tar.data() };
-	
-	while (offset + 512 <= tar.size()) {
-		const uint8_t* const block{ base + offset };
+
+	while (offset + 512 <= maxSize) {
+		const uint8_t* const block{ memory + offset };
 		bool isZero{ true };
 
 		for (size_t i{ 0 }; i < 512; ++i) {
@@ -113,30 +182,28 @@ ParseTarFile(
 			return false;
 
 		const uint64_t size{ entry.header.size };
-		const uint64_t remaining{ tar.size() - offset - 512 };
+		const uint64_t remaining{ maxSize - offset - 512 };
 
-		if (size == ~static_cast<uint64_t>(0) || size > remaining)
+		if (size == ~static_cast<uint64_t>(0) || size > remaining) {
+			delete temp;
 			return false;
+		}
 
 		entry.offset = offset;
-		entries.push_back(entry);
+		temp->entries.push_back(entry);
 
 		offset += 512 + ((size + 511) & ~static_cast<uint64_t>(511));
 	}
+
+	tar = temp;
 
 	return true;
 }
 
 void
-LogTarEntries(
-	const std::vector<TarEntry>& entries) {
-	printf("Loaded %llu entries in .tar\n", entries.size());
+LpsTarRelease(
+	TarFile& tar) {
+	if (!tar) return;
 
-	for (size_t i{ 0 };i < entries.size();++i) {
-		const TarEntry& e{ entries[i] };
-		printf("%s\n", e.header.name);
-		printf("\tOffset=%llu\n", e.offset);
-		printf("\tSize=%llu\n", e.header.size);
-		printf("\n");
-	}
+	delete tar;
 }

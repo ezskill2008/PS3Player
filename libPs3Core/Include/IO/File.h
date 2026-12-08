@@ -31,9 +31,10 @@ LPS_API void* LpsGetNativeFIle(
 LPS_API bool LpsIsFileOpen(
 	File file);
 
-LPS_API size_t LpsGetFileSize(
+LPS_API uint64_t LpsGetFileSize(
 	const char* path);
 
+//ONLY FOR READ
 class FileHandle {
 public:
     FileHandle() noexcept = default;

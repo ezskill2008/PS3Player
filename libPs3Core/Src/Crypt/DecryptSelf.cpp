@@ -1,4 +1,4 @@
-#include <libPs3Core/Include/Crypt/Self.h>
+#include <libPs3Core/Include/Crypt/DecryptSelf.h>
 #include <libPs3Core/Include/Crypt/AesCtr.h>
 #include <libPs3Core/Include/Crypt/KeyLoader.h>
 
@@ -134,7 +134,7 @@ LPS_API bool LpsSelfToElf(
 	/* ---- keyset ---- */
 	KeyValue kv{};
 	Wipe kvWipe{ &kv, sizeof(kv) };
-	if (!LpsGetKeyFromStorage(keys, selfType, keyRevision, kv))
+	if (!LpsGetKeyFromStorage(keys, KeyCategory::Self, selfType, keyRevision, kv))
 		return false;
 
 	/* ---- metadata info (0x40): key[16] pad[16] iv[16] pad[16] ----

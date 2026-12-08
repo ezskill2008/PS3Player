@@ -33,10 +33,19 @@
     <ClInclude Include="Include\Crypt\KeyLoader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\Crypt\Self.h">
+    <ClInclude Include="Include\Crypt\DecryptSelf.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\Crypt\DecryptISO.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Loader\ParsePUP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\IO\StreamReader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Loader\ParseTar.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -53,10 +62,16 @@
     <ClCompile Include="Src\Crypt\KeyLoader.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Src\Crypt\Self.cpp">
+    <ClCompile Include="Src\Crypt\DecryptSelf.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Src\Crypt\DecryptISO.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Loader\ParsePUP.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Loader\ParseTar.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

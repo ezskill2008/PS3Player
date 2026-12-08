@@ -1,15 +1,14 @@
 #include <Src/Common.h>
-#include <Src/TarLoader.h>
 
-#include <libPs3Decrypt/Include/DecryptSELF.h>
 #include <libPs3Core/Include/Crypt/KeyLoader.h>
+#include <libPs3Core/Include/Crypt/DecryptSelf.h>
+#include <libPs3Core/Include/Loader/ParsePUP.h>
+#include <libPs3Core/Include/Loader/ParseTar.h>
 
-#include <bcrypt.h>
 #include <cstdint>
 #include <cstring>
 
 #pragma comment(lib, "libPs3Core.lib")
-#pragma comment(lib, "bcrypt.lib")
 
 struct PupPackage {
 	std::ifstream					pupFile{};
@@ -108,77 +107,7 @@ readSceHeader(
 	return true;
 }
 
-bool
-aes256CbcDecrypt(
-	const uint8_t* key,   // 32 bytes
-	const uint8_t* iv,    // 16 bytes
-	uint8_t* data,
-	size_t size) {
-	if (!key || !iv || !data || size == 0 || (size % 16) != 0 || size > 0xFFFFFFFFull)
-		return false;
-
-	BCRYPT_ALG_HANDLE hAlg = nullptr;
-	BCRYPT_KEY_HANDLE hKey = nullptr;
-	bool ok = false;
-
-	if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, nullptr, 0)))
-		return false;
-
-	if (BCRYPT_SUCCESS(BCryptSetProperty(
-		hAlg,
-		BCRYPT_CHAINING_MODE,
-		reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_CBC)),
-		sizeof(BCRYPT_CHAIN_MODE_CBC),
-		0)) &&
-		BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(
-			hAlg,
-			&hKey,
-			nullptr,
-			0,
-			const_cast<PUCHAR>(key),
-			32,
-			0))) {
-
-		uint8_t ivCopy[16];
-		memcpy(ivCopy, iv, 16);
-
-		ULONG written = 0;
-		const NTSTATUS st = BCryptDecrypt(
-			hKey,
-			data, static_cast<ULONG>(size),
-			nullptr,
-			ivCopy, sizeof(ivCopy),
-			data, static_cast<ULONG>(size),
-			&written,
-			0);
-
-		ok = BCRYPT_SUCCESS(st) && written == size;
-	}
-
-	if (hKey) BCryptDestroyKey(hKey);
-	BCryptCloseAlgorithmProvider(hAlg, 0);
-	return ok;
-}
-
-bool
-installPackage(
-	const uint8_t* const pkg,
-	size_t size,
-	const TarEntry& entry,
-	const char* baseDir) {
-	if (!(pkg && size && baseDir))
-		return false;
-
-	SceHeader hdr{};
-	if (!readSceHeader(pkg, size, hdr)) {
-		return false;
-	}
-
-
-
-	return true;
-}
-
+/*
 bool
 installFirmWare(
 	PupPackage& pup,
@@ -208,36 +137,86 @@ installFirmWare(
 
 	LogTarEntries(entries);
 
-	if (!installPackage(buffer.data() + entries[0].offset + 512,//Skip header as well
-		entries[0].header.size,
-		entries[0],
-		targetDir)) {
+	KeyStorage keyStorage{};
+	if(!LpsLoadKeyStorage("D:\\keys.txt", keyStorage))
 		return false;
+
+	for (auto& e : entries) {
+		const uint8_t* pkgOffset{ buffer.data() + e.offset + 512 };
+		const uint64_t pkgSize{ e.header.size };
+
+		SceHeader hdr{};
+		if (!readSceHeader(pkgOffset, pkgSize, hdr)) {
+			return false;
+		}
+
+		if (hdr.headerType != 3) return false; // PKG
+		const uint64_t infoOff{ sizeof(SceHeader) + hdr.metadataOffset };
+		if (infoOff + 0x40 > pkgSize) return false;
+
+		KeyValue ctrKeys{};
+
+		if (hdr.keyRevision != 0x8000) {
+			KeyValue keys{};
+			LpsGetKeyFromStorage(keyStorage, KeyCategory::Pkg, 0, hdr.keyRevision, keys);
+
+			AesCbc cbc{};
+			uint8_t info[0x40];
+
+			if(!LpsAesCbcCreate(keys, cbc, 256))
+				return false;
+
+			LpsAesCbcDecrypt(cbc, keys.riv, pkgOffset + infoOff, &info[0], 0x40);
+			LpsAesCbcRelease(cbc);
+
+			memcpy(ctrKeys.erk, info + 0x00, 16);  // 0x10..0x1F is padding
+			memcpy(ctrKeys.riv, info + 0x20, 16);  // 0x30..0x3F is padding
+		}
+
+
+		AesCtr ctr{};
+		LpsAesCtrCreate(ctrKeys, ctr);
+		
+
+
+		LpsAesCtrRelease(ctr);
 	}
+
+	LpsUnloadKeyStorage(keyStorage);
 
 	return true;
 }
+*/
+
+std::string
+getVersionString(PupFile f) {
+	ScePupSegmentEntry seg{};
+	uint8_t* segMem{};
+	if (!LpsPupGetSegment(f, SegmentId::Version, seg, segMem)) return {};
+
+	return { (char*)segMem, seg.size };
+}
 
 int main(int argc, char** argv) {
-	KeyStorage keys{};
-	if (!LpsLoadKeyStorage("D:\\keys.txt", keys)) {
+#if _DEBUG
+	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+#endif
 
-	}
+	PupFile f{};
+	if (!LpsPupLoadFile("D:\\PS3UPDAT.PUP", f)) return -1;
 
-	PupPackage pup{};
+	std::string version{ getVersionString(f) };
+	printf("Firmware version: %s\n", version.c_str());
 
-	if (!loadPackageFile("D:\\PS3UPDAT.PUP", pup)) {
-		printf("Failed to load PS3UPDAT.PUP!\n");
-		return -1;
-	}
+	ScePupSegmentEntry updateSeg{};
+	uint8_t* updateMem{};
+	if (!LpsPupGetSegment(f, SegmentId::UpdateFiles, updateSeg, updateMem)) return -1;
+	
+	TarFile updateFiles{};
+	if(!LpsTarLoadFromMemory(updateMem, updateSeg.size, updateFiles)) return -1;
 
-	if (!parsePup(pup)) {
-		printf("Failed to parse pup!\n");
-		return -1;
-	}
-
-	if (!installFirmWare(pup, "D:\\CEX4.93\\")) {
-		printf("Failed to install pup!\n");
-		return -1;
-	}
+	LpsTarRelease(updateFiles);
+	LpsPupReleaseFile(f);
+	
+	return 0;
 }

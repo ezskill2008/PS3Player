@@ -23,18 +23,23 @@
     <ClInclude Include="Include\CoreTypes.h" />
     <ClInclude Include="Include\Crypt\AesCtr.h" />
     <ClInclude Include="Include\Crypt\DecryptISO.h" />
-    <ClInclude Include="Include\Crypt\Self.h" />
+    <ClInclude Include="Include\Crypt\DecryptSelf.h" />
     <ClInclude Include="Include\IO\File.h" />
     <ClInclude Include="Include\Crypt\KeyLoader.h" />
+    <ClInclude Include="Include\IO\StreamReader.h" />
     <ClInclude Include="Include\LibCore.h" />
+    <ClInclude Include="Include\Loader\ParsePUP.h" />
+    <ClInclude Include="Include\Loader\ParseTar.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Src\Crypt\AesCtr.cpp" />
     <ClCompile Include="Src\Crypt\DecryptISO.cpp" />
     <ClCompile Include="Src\Crypt\KeyLoader.cpp" />
-    <ClCompile Include="Src\Crypt\Self.cpp" />
+    <ClCompile Include="Src\Crypt\DecryptSelf.cpp" />
     <ClCompile Include="Src\IO\File.cpp" />
     <ClCompile Include="Src\LibCore.cpp" />
+    <ClCompile Include="Src\Loader\ParsePUP.cpp" />
+    <ClCompile Include="Src\Loader\ParseTar.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>

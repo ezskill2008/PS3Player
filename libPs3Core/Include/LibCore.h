@@ -130,6 +130,6 @@ LcParseHex(const char* s, uint8_t* out, size_t bytes) {
 }
 
 constexpr inline uint64_t
-LcBit(unsigned n) { 
-	return 1ULL << n; 
+LcBit(unsigned n) {
+	return 1ULL << n;
 }
