@@ -3,7 +3,7 @@
 
 class StreamReader {
 public:
-	StreamReader(const uint8_t* start,
+	StreamReader(uint8_t* start,
 		uint64_t length)
 		: mBase(start), mPtr(start), mLength(length) {
 	}
@@ -93,6 +93,10 @@ public:
 		mPtr = mBase + offset;
 	}
 
+	uint64_t GetPosition() {
+		return mPtr - mBase;
+	}
+
 	bool ValidateBytes(const uint8_t* const checkBytes, uint64_t count) {
 		if (mPtr + count > mBase + mLength)
 			return false;
@@ -107,8 +111,12 @@ public:
 		return true;
 	}
 
+	uint8_t* GetPtr() {
+		return mPtr;
+	}
+
 private:
-	const uint8_t* const	mBase{};
-	const uint8_t*			mPtr{};
-	uint64_t				mLength{};
+	uint8_t* const	mBase{};
+	uint8_t*		mPtr{};
+	uint64_t		mLength{};
 };

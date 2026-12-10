@@ -39,13 +39,13 @@
     <ClInclude Include="Include\Crypt\DecryptISO.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\Loader\ParsePUP.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="Include\IO\StreamReader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\Loader\ParseTar.h">
+    <ClInclude Include="Include\Firmware\UpdatePup.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Firmware\TarLoader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -68,10 +68,10 @@
     <ClCompile Include="Src\Crypt\DecryptISO.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Src\Loader\ParsePUP.cpp">
+    <ClCompile Include="Src\Firmware\UpdatePup.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Src\Loader\ParseTar.cpp">
+    <ClCompile Include="Src\Firmware\TarLoader.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

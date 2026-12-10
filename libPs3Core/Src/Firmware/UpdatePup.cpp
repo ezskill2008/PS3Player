@@ -1,0 +1,472 @@
+#include <libPs3Core/Include/Firmware/UpdatePUP.h>
+#include <libPs3Core/Include/IO/File.h>
+#include <libPs3Core/Include/IO/StreamReader.h>
+#include <libPs3Core/Include/Crypt/KeyLoader.h>
+#include <libPs3Core/Src/Firmware/TarLoader.h>
+
+#include <fstream>
+#include <filesystem>
+#include <unordered_map>
+#include <array>
+
+const char* kPupMagic{ "SCEUF\0\0\0" };
+const char* kSceMagic{ "SCE\0" };
+
+enum class SegmentId {
+	Version = 0x100,
+	License = 0x101,
+	PromoFlags = 0x102,
+	UpdateFlags = 0x103,
+	PatchBuild = 0x104,
+	Ps3Swu = 0x200,
+	Vsh = 0x201,
+	Dots = 0x202,
+	PatchData = 0x203,
+	UpdateFiles = 0x300,
+	SpkgHdr = 0x501,
+	Ps3Swu2 = 0x601,
+};
+
+typedef struct ScePupHeader { // size is 0x30-bytes
+	uint8_t			magic[7];
+	uint8_t			formatFlag;
+	uint64_t		packageVersion;
+	uint64_t		imageVersion;
+	uint64_t		segmentNum;
+	uint64_t		fileOffset;
+	uint64_t		fileSize;
+} ScePupHeader;
+
+typedef struct ScePupSegmentEntry { // size is 0x20-bytes
+	uint64_t		id;
+	uint64_t		offset;
+	uint64_t		size;
+	uint32_t		signAlgorithm;
+	uint32_t		padding;
+} ScePupSegmentEntry;
+
+struct CfHeader {
+	uint32_t		magic{};
+	uint32_t		version{};
+	uint16_t		keyRevision{};
+	uint16_t		category{};
+	uint32_t		extendedHeaderSize{};
+	uint64_t		fileOffset{};
+	uint64_t		fileSize{};
+};
+
+struct CfCertificationHeader {
+	uint64_t		signOffset{};
+	uint32_t		signAlgorithm{};
+	uint32_t		certEntryNum{};
+	uint32_t		attrEntryNum{};
+	uint32_t		optionalHeaderSize{};
+	uint64_t		pad{};
+};
+
+struct CfSegmentCertificationHeader {
+	uint64_t		segmentOffset{};
+	uint64_t		segmentSize{};
+	uint32_t		segmentType{};
+	uint32_t		segmentId{};
+	uint32_t		signAlgorithm{};
+	uint32_t		signIndex{};
+	uint32_t		encryptionAlgorithm{};
+	uint32_t		keyIndex{};
+	uint32_t		ivIndex{};
+	uint32_t		compressionAlgorithm{};
+};
+
+struct CfAttribute {
+	uint8_t signatureType2[0x60]{};
+	uint8_t signatureType3[0x20]{};
+	uint8_t signatureType6[0x40]{};
+	uint8_t encryptionParams[0x20]{};
+};
+
+struct CfOptionalHeader {
+	uint32_t				type{};
+	uint32_t				size{};
+	uint64_t				next{};
+	std::vector<uint8_t>	data{};
+};
+
+struct CfCertification {
+	CfCertificationHeader						header{};
+	std::vector<CfSegmentCertificationHeader>	segments{};
+	std::vector<CfAttribute>					attributes{};
+	std::vector<CfOptionalHeader>				optionalHeaders{};
+};
+
+struct CertifiedFile {
+	CfHeader		header{};
+	KeyValue		encryptionRoot{};
+	CfCertification	certification{};
+};
+
+ScePupSegmentEntry
+getSegmentById(SegmentId id,
+	const std::vector<ScePupSegmentEntry>& segments) {
+	for (const auto& s : segments) {
+		if (s.id == static_cast<uint64_t>(id)) return s;
+	}
+
+	return {};
+}
+
+FirmwareVersion
+parseVersionString(std::string version) {
+	FirmwareVersion value{};
+	value.major = atoi(version.c_str());
+	std::string minor{ version.substr(version.find_first_of('.') + 1) };
+	value.minor = atoi(minor.c_str());
+
+	return value;
+}
+
+FirmwareVersion
+loadVersionTxt(
+	ScePupSegmentEntry segment,
+	uint8_t* pupMemory) {
+	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::Version))) return {};
+
+	uint8_t* versionMemory{ pupMemory + segment.offset };
+	uint64_t versionSize{ segment.size };
+
+	return parseVersionString(std::string(reinterpret_cast<char*>(versionMemory), versionSize));
+}
+
+std::string
+getOriginalPkgName(const std::string& name) {
+	constexpr std::string_view suffix{ ".spkg_hdr.1" };
+
+	if (name.ends_with(suffix))
+		return name.substr(0, name.size() - suffix.size());
+
+	return {};
+}
+
+bool
+readCfHeader(
+	uint8_t* memory,
+	uint64_t expectedSize,
+	CfHeader& outHdr) {
+	if (!(memory && expectedSize >= sizeof(CfHeader))) return false;
+
+	StreamReader reader{ memory, expectedSize };
+	if (!reader.ValidateBytes(reinterpret_cast<const uint8_t*>(&kSceMagic[0]), 4)) {
+		return false;
+	}
+
+	reader.SetPosition(0);
+	reader.ReadBytes(reinterpret_cast<uint8_t*>(&outHdr.magic), 4);
+	outHdr.version = reader.Read32Be();
+	outHdr.keyRevision = reader.Read16Be();
+	outHdr.category = reader.Read16Be();
+	outHdr.extendedHeaderSize = reader.Read32Be();
+	outHdr.fileOffset = reader.Read64Be();
+	outHdr.fileSize = reader.Read64Be();
+
+	if (outHdr.version != 2) {//2 is PS3
+		return false;
+	}
+
+	return true;
+}
+
+bool
+loadCertifiedFile(
+	uint8_t* tarMemory,
+	KeyValue cbcKey,
+	const TarEntry& tarEntry,
+	CertifiedFile& outFile) {
+	if (!tarMemory) return false;
+
+	const uint64_t fileSize{ tarEntry.header.size };
+	StreamReader reader{ tarMemory + tarEntry.dataOffset, fileSize };
+
+	//Header
+	CertifiedFile cf{};
+	if (!readCfHeader(reader.GetPtr(), fileSize, cf.header)) return false;
+	if (cf.header.category != 3) return false;//3 is SPKG
+
+	reader.Skip(sizeof(CfHeader));
+
+	//Encryption root header
+	AesCbc cbc{};
+	if (!LpsAesCbcCreate(cbcKey, cbc, 256))
+		return false;
+
+	if (!LpsAesCbcDecrypt(cbc, cbcKey.riv, reader.GetPtr(), reader.GetPtr(), 0x40)) {
+		LpsAesCbcRelease(cbc);
+		return false;
+	}
+
+	LpsAesCbcRelease(cbc);
+
+	//Test if all padding bytes are zero. If not, probably error somewhere!
+	uint8_t zeroBlock[16]{};
+
+	reader.ReadBytes(cf.encryptionRoot.erk, 16);
+	if (!reader.ValidateBytes(zeroBlock, 16)) return false;
+	reader.ReadBytes(cf.encryptionRoot.riv, 16);
+	if (!reader.ValidateBytes(zeroBlock, 16)) return false;
+
+	AesCtr ctr{};
+	if (!LpsAesCtrCreate(cf.encryptionRoot, ctr)) return false;
+
+	const uint64_t remainingFileSize{ fileSize - reader.GetPosition() };
+
+	if (!LpsAesCtrDecrypt(ctr, reader.GetPtr(), reader.GetPtr(), remainingFileSize)) {
+		LpsAesCtrRelease(ctr);
+		return false;
+	}
+
+	LpsAesCtrRelease(ctr);
+
+	CfCertificationHeader& certHeader{ cf.certification.header };
+	certHeader.signOffset = reader.Read64Be();
+	certHeader.signAlgorithm = reader.Read32Be();
+	certHeader.certEntryNum = reader.Read32Be();
+	certHeader.attrEntryNum = reader.Read32Be();
+	certHeader.optionalHeaderSize = reader.Read32Be();
+	certHeader.pad = reader.Read64Be();
+
+	if (certHeader.signAlgorithm != 1 &&
+		certHeader.signAlgorithm != 2 &&
+		certHeader.signAlgorithm != 3 &&
+		certHeader.signAlgorithm != 5 &&
+		certHeader.signAlgorithm != 6) return false;
+	if (certHeader.certEntryNum > 1024 ||
+		certHeader.attrEntryNum > 4096) return false;
+	if (certHeader.signOffset > tarEntry.header.size) return false;
+
+	cf.certification.segments.resize(certHeader.certEntryNum);
+	for (uint64_t i{ 0 }; i < certHeader.certEntryNum; ++i) {
+		CfSegmentCertificationHeader& seg{ cf.certification.segments[i] };
+		seg.segmentOffset = reader.Read64Be();
+		seg.segmentSize = reader.Read64Be();
+		seg.segmentType = reader.Read32Be();
+		seg.segmentId = reader.Read32Be();
+		seg.signAlgorithm = reader.Read32Be();
+		seg.signIndex = reader.Read32Be();
+		seg.encryptionAlgorithm = reader.Read32Be();
+		seg.keyIndex = reader.Read32Be();
+		seg.ivIndex = reader.Read32Be();
+		seg.compressionAlgorithm = reader.Read32Be();
+	}
+
+	cf.certification.attributes.resize(certHeader.attrEntryNum);
+	for (uint64_t i{ 0 }; i < certHeader.attrEntryNum; ++i) {
+		CfAttribute& attr{ cf.certification.attributes[i] };
+		reader.ReadBytes(&attr.signatureType2[0], 0x60);
+		reader.ReadBytes(&attr.signatureType3[0], 0x20);
+		reader.ReadBytes(&attr.signatureType6[0], 0x40);
+		reader.ReadBytes(&attr.encryptionParams[0], 0x20);
+	}
+
+	const uint64_t optHdrSize{ cf.certification.header.optionalHeaderSize };
+	const uint64_t optHdrStart{ reader.GetPosition() };
+
+	if (optHdrSize) {
+		bool next{ true };
+
+		while (next && reader.GetPosition() < (optHdrStart + optHdrSize)) {
+			CfOptionalHeader optHdr{};
+			optHdr.type = reader.Read32Be();
+			optHdr.size = reader.Read32Be();
+			optHdr.next = reader.Read64Be();
+
+			if (optHdr.type == 1) {
+				optHdr.data.resize(0x20);
+				reader.ReadBytes(optHdr.data.data(), 0x20);
+			}
+			if (optHdr.type == 2) {
+				optHdr.data.resize(0x100);
+				reader.ReadBytes(optHdr.data.data(), 0x100);
+			}
+			if (optHdr.type == 3) {
+				optHdr.data.resize(0x20);
+				reader.ReadBytes(optHdr.data.data(), 0x20);
+			}
+		}
+	}
+
+	outFile = cf;
+
+	return true;
+}
+
+bool
+loadSpkgHdr(
+	ScePupSegmentEntry segment,
+	KeyStorage keyStorage,
+	uint8_t* pupMemory,
+	std::unordered_map<std::string, CertifiedFile>& overlayData) {
+	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::SpkgHdr))) return false;
+
+	uint8_t* tarMemory{ pupMemory + segment.offset };
+	uint64_t tarSize{ segment.size };
+
+	std::vector<TarEntry> entries{};
+	if (!parseTarFile(tarMemory, tarSize, entries)) return false;
+
+	KeyValue cbcKeys{};
+	if (!LpsGetKeyFromStorage(keyStorage, KeyCategory::Pkg, 1, 0, cbcKeys)) return false;
+
+	for (const TarEntry& entry : entries) {
+		CertifiedFile cf{};
+		if (!loadCertifiedFile(tarMemory, cbcKeys, entry, cf)) return false;
+
+		overlayData[getOriginalPkgName(entry.header.name)] = cf;
+	}
+
+	return true;
+}
+
+bool
+installDevFlash(
+	uint8_t* memory,
+	TarEntry tarEntry,
+	const CertifiedFile& overlay,
+	const char* fwDirectory) {
+	if (!(memory && fwDirectory)) return false;
+
+	return true;
+}
+
+bool
+installUpdateFiles(
+	ScePupSegmentEntry segment,
+	uint8_t* pupMemory,
+	const std::unordered_map<std::string, CertifiedFile>& overlayMap,
+	const char* fwDirectory) {
+	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::UpdateFiles))) return false;
+
+	uint8_t* tarMemory{ pupMemory + segment.offset };
+	uint64_t tarSize{ segment.size };
+
+	std::vector<TarEntry> entries{};
+	if (!parseTarFile(tarMemory, tarSize, entries)) return false;
+
+	printf("update_files.tar\n");
+	logTarEntries(entries);
+	printf("\n");
+
+	for (const TarEntry& entry : entries) {
+		const auto& pair{ overlayMap.find(entry.header.name) };
+		if (pair == overlayMap.end()) continue;
+		const CertifiedFile& cf{ pair->second };
+
+		std::string name{ entry.header.name };
+
+		if (name.starts_with("dev_flash_")
+			&& !installDevFlash(
+				tarMemory + entry.dataOffset,
+				entry,
+				cf,
+				fwDirectory)) return false;
+	}
+
+	return true;
+}
+
+bool
+LpsFirmwareUpdate(
+	const char* file,
+	const char* keyFile,
+	const char* fwDirectory) {
+	if (!(file && LpsGetFileSize(file) > 0)) return false;
+
+	FileHandle f{};
+	if (!f.Open(file)) return false;
+
+	uint64_t fileSize{ LpsGetFileSize(file) };
+	std::unique_ptr<uint8_t[]> buffer{ std::make_unique<uint8_t[]>(fileSize) };
+	if (!buffer.get()) return false;
+
+	if (!LpsReadFileAt(f.Get(), 0, buffer.get(), fileSize)) return false;
+
+	f.Close();
+
+	StreamReader reader{ buffer.get(), fileSize };
+	if (!reader.ValidateBytes(reinterpret_cast<const uint8_t*>(&kPupMagic[0]), 7))
+		return false;
+
+	ScePupHeader hdr{};
+
+	reader.SetPosition(0);
+	reader.ReadBytes(reinterpret_cast<uint8_t*>(&hdr.magic[0]), 7);
+	hdr.formatFlag = reader.Read8();
+	hdr.packageVersion = reader.Read64Be();
+	hdr.imageVersion = reader.Read64Be();
+	hdr.segmentNum = reader.Read64Be();
+	hdr.fileOffset = reader.Read64Be();
+	hdr.fileSize = reader.Read64Be();
+
+	const uint32_t segNum{ static_cast<uint32_t>(hdr.segmentNum) };
+	std::vector<ScePupSegmentEntry> entries{ segNum };
+
+	for (uint32_t i{ 0 }; i < segNum;++i) {
+		ScePupSegmentEntry& entry{ entries[i] };
+
+		entry.id = reader.Read64Be();
+		entry.offset = reader.Read64Be();
+		entry.size = reader.Read64Be();
+		entry.signAlgorithm = reader.Read32Be();
+		entry.padding = reader.Read32Be();
+	}
+
+	uint8_t* pupMemory{ buffer.get() };
+
+	FirmwareVersion currentFwVersion{ LpsFirmwareGetInstalledVersion(fwDirectory) };
+	FirmwareVersion newFwVersion{ loadVersionTxt(getSegmentById(SegmentId::Version, entries), pupMemory) };
+	if (currentFwVersion.major > newFwVersion.major) return true;
+	if (currentFwVersion.major == newFwVersion.major
+		&& currentFwVersion.minor > newFwVersion.minor) return true;
+
+	KeyStorage keyStorage{};
+	if (!LpsLoadKeyStorage(keyFile, keyStorage)) return false;
+
+	//name to overlay header
+	std::unordered_map<std::string, CertifiedFile> overlayMap{};
+
+	if (newFwVersion.major > 3
+		|| (newFwVersion.major == 3 && newFwVersion.minor > 55)) {
+		if (!loadSpkgHdr(getSegmentById(SegmentId::SpkgHdr, entries),
+			keyStorage, pupMemory, overlayMap)) {
+			LpsUnloadKeyStorage(keyStorage);
+			return false;
+		}
+	}
+	else {
+		LpsUnloadKeyStorage(keyStorage);
+		return false;//For now do not support any firmware from 3.55 or lower
+	}
+
+	LpsUnloadKeyStorage(keyStorage);
+
+	return installUpdateFiles(getSegmentById(SegmentId::UpdateFiles, entries), pupMemory, overlayMap, fwDirectory);
+}
+
+FirmwareVersion
+LpsFirmwareGetInstalledVersion(
+	const char* fwDirectory) {
+	if (!fwDirectory) return {};
+
+	std::filesystem::path p{ fwDirectory };
+	p.append("version.txt");
+	if (!std::filesystem::exists(p)) return {};
+
+	if (LpsGetFileSize(p.string().c_str()) != 5) return {};
+
+	File f{};
+	if (!LpsOpenFileForRead(p.string().c_str(), f)) return {};
+
+	char version[5]{};
+	LpsReadFileAt(f, 0, reinterpret_cast<uint8_t*>(&version[0]), 5);
+
+	LpsCloseFile(f);
+
+	return parseVersionString(version);
+}
