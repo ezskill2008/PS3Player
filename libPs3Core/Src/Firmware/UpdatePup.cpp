@@ -1,6 +1,7 @@
 #include <libPs3Core/Include/Firmware/UpdatePUP.h>
 #include <libPs3Core/Include/IO/File.h>
 #include <libPs3Core/Include/IO/StreamReader.h>
+#include <libPs3Core/Include/Crypt/DecryptSelf.h>
 #include <libPs3Core/Include/Crypt/KeyLoader.h>
 #include <libPs3Core/Src/Firmware/TarLoader.h>
 
@@ -220,6 +221,7 @@ readCfHeader(
 
 	StreamReader reader{ memory, expectedSize };
 	if (!reader.ValidateBytes(reinterpret_cast<const uint8_t*>(&kSceMagic[0]), 4)) {
+		printf("Certified file magic not valid!\n");
 		return false;
 	}
 
@@ -233,6 +235,7 @@ readCfHeader(
 	outHdr.fileSize = reader.Read64Be();
 
 	if (outHdr.version != 2) {//2 is PS3
+		printf("Certified file not for PS3!\n");
 		return false;
 	}
 
@@ -252,18 +255,27 @@ loadCertifiedFile(
 
 	//Header
 	CertifiedFile cf{};
-	if (!readCfHeader(reader.GetPtr(), fileSize, cf.header)) return false;
-	if (cf.header.category != 3) return false;//3 is SPKG
+	if (!readCfHeader(reader.GetPtr(), fileSize, cf.header)) {
+		printf("Failed to read cf header!\n");
+		return false;
+	}
+	if (cf.header.category != 3) {//3 is SPKG
+		printf("Cf category is not SPKG!\n");
+		return false;
+	}
 
 	reader.Skip(sizeof(CfHeader));
 
 	//Encryption root header
 	AesCbc cbc{};
-	if (!LpsAesCbcCreate(cbcKey, cbc, 256))
+	if (!LpsAesCbcCreate(cbcKey, cbc, 256)) {
+		printf("Failed to create cf cbc keys!\n");
 		return false;
+	}
 
 	if (!LpsAesCbcDecrypt(cbc, cbcKey.riv, reader.GetPtr(), reader.GetPtr(), 0x40)) {
 		LpsAesCbcRelease(cbc);
+		printf("Failed to decrypt cf encryption root header!\n");
 		return false;
 	}
 
@@ -273,17 +285,28 @@ loadCertifiedFile(
 	uint8_t zeroBlock[16]{};
 
 	reader.ReadBytes(cf.encryptionRoot.erk, 16);
-	if (!reader.ValidateBytes(zeroBlock, 16)) return false;
+	if (!reader.ValidateBytes(zeroBlock, 16)) {
+		printf("Cf encryption root contains nonzero padding!\n");
+		return false;
+	}
+
 	reader.ReadBytes(cf.encryptionRoot.riv, 16);
-	if (!reader.ValidateBytes(zeroBlock, 16)) return false;
+	if (!reader.ValidateBytes(zeroBlock, 16)) {
+		printf("Cf encryption root contains nonzero padding!\n");
+		return false;
+	}
 
 	AesCtr ctr{};
-	if (!LpsAesCtrCreate(cf.encryptionRoot, ctr)) return false;
+	if (!LpsAesCtrCreate(cf.encryptionRoot, ctr)) {
+		printf("Failed to create cf ctr keys!\n");
+		return false;
+	}
 
 	const uint64_t remainingFileSize{ fileSize - reader.GetPosition() };
 
 	if (!LpsAesCtrDecrypt(ctr, reader.GetPtr(), reader.GetPtr(), remainingFileSize)) {
 		LpsAesCtrRelease(ctr);
+		printf("Failed to decrypt cf!\n");
 		return false;
 	}
 
@@ -301,10 +324,21 @@ loadCertifiedFile(
 		certHeader.signAlgorithm != 2 &&
 		certHeader.signAlgorithm != 3 &&
 		certHeader.signAlgorithm != 5 &&
-		certHeader.signAlgorithm != 6) return false;
+		certHeader.signAlgorithm != 6) {
+		printf("Unrecognized cf algorithm!\n");
+		return false;
+	}
+
 	if (certHeader.certEntryNum > 1024 ||
-		certHeader.attrEntryNum > 4096) return false;
-	if (certHeader.signOffset > tarEntry.header.size) return false;
+		certHeader.attrEntryNum > 4096) {
+		printf("Unrealistic cf entry count\n");
+		return false;
+	}
+
+	if (certHeader.signOffset > tarEntry.header.size) {
+		printf("Cf sign offset beyond file size!\n");
+		return false;
+	}
 
 	cf.certification.segments.resize(certHeader.certEntryNum);
 	for (uint64_t i{ 0 }; i < certHeader.certEntryNum; ++i) {
@@ -365,20 +399,32 @@ loadSpkgHdr(
 	KeyStorage keyStorage,
 	uint8_t* pupMemory,
 	std::unordered_map<std::string, CertifiedFile>& overlayData) {
-	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::SpkgHdr))) return false;
+	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::SpkgHdr))) {
+		printf("Invalid params to loadSpkgHdr()!\n");
+		return false;
+	}
 
 	uint8_t* tarMemory{ pupMemory + segment.offset };
 	uint64_t tarSize{ segment.size };
 
 	std::vector<TarEntry> entries{};
-	if (!parseTarFile(tarMemory, tarSize, entries)) return false;
+	if (!parseTarFile(tarMemory, tarSize, entries)) {
+		printf("Failed to parse spkg_hdr.tar!\n");
+		return false;
+	}
 
 	KeyValue cbcKeys{};
-	if (!LpsGetKeyFromStorage(keyStorage, KeyCategory::Pkg, 1, 0, cbcKeys)) return false;
+	if (!LpsGetKeyFromStorage(keyStorage, KeyCategory::Pkg, 1, 0, cbcKeys)) {
+		printf("Failed to get pkg keys!\n");
+		return false;
+	}
 
 	for (const TarEntry& entry : entries) {
 		CertifiedFile cf{};
-		if (!loadCertifiedFile(tarMemory, cbcKeys, entry, cf)) return false;
+		if (!loadCertifiedFile(tarMemory, cbcKeys, entry, cf)) {
+			printf("Failed to parse spkg cf!\n");
+			return false;
+		}
 
 		overlayData[getOriginalPkgName(entry.header.name)] = cf;
 	}
@@ -393,6 +439,8 @@ loadDevFlash(
 	const CertifiedFile& overlay,
 	UpdatePackage& pkg) {
 	if (!memory) return false;
+
+	printf("Reading %s\n", tarEntry.header.name);
 
 	for (const CfSegmentCertificationHeader& segHdr : overlay.certification.segments) {
 		StreamReader reader{ memory + segHdr.segmentOffset, segHdr.segmentSize };
@@ -409,7 +457,10 @@ loadDevFlash(
 			pkg.hdr.imageOffset = reader.Read64Be();
 			pkg.hdr.reserved = reader.Read64Be();
 
-			if (pkg.hdr.version != 3) return false;
+			if (pkg.hdr.version != 3) {
+				printf("Invalid dev flash version!\n");
+				return false;
+			}
 		}
 		else if (segHdr.segmentType == 2) {
 			pkg.contentsHdr.version = reader.Read64Be();
@@ -425,7 +476,10 @@ loadDevFlash(
 				|| pkg.contentsHdr.headerSize != 0x40
 				|| pkg.contentsHdr.currentChunk > pkg.contentsHdr.totalChunks
 				|| pkg.contentsHdr.totalChunks != 1
-				|| pkg.contentsHdr.chunkSize != pkg.hdr.contentDataSize) return false;
+				|| pkg.contentsHdr.chunkSize != pkg.hdr.contentDataSize) {
+				printf("Invalid dev flash content header!\n");
+				return false;
+			}
 		}
 		else if (segHdr.segmentType == 3) {
 			const bool compressed{ segHdr.compressionAlgorithm == 2 };
@@ -436,12 +490,16 @@ loadDevFlash(
 
 			if (segHdr.encryptionAlgorithm == 2) {//CBC
 				AesCbcCfb cfb{};
-				if (!LpsAesCbcCfbCreate(decryptKeys, cfb)) return false;
+				if (!LpsAesCbcCfbCreate(decryptKeys, cfb)) {
+					printf("Failed to create dev flash cbccfb keys!\n");
+					return false;
+				}
 
 				if (!LpsAesCbcCfbDecrypt(cfb, decryptKeys.riv,
 					reader.GetPtr(), reader.GetPtr(),
 					pkg.hdr.contentCompressedSize)) {
 					LpsAesCbcCfbRelease(cfb);
+					printf("Failed to decrypt dev flash cbccfb!\n");
 					return false;
 				}
 
@@ -449,18 +507,25 @@ loadDevFlash(
 			}
 			else if (segHdr.encryptionAlgorithm == 3) {//CTR
 				AesCtr ctr{};
-				if (!LpsAesCtrCreate(decryptKeys, ctr)) return false;
+				if (!LpsAesCtrCreate(decryptKeys, ctr)) {
+					printf("Failed to create dev flash ctr keys!\n");
+					return false;
+				}
 
 				if (!LpsAesCtrDecrypt(ctr,
 					reader.GetPtr(), reader.GetPtr(),
 					pkg.hdr.contentCompressedSize)) {
 					LpsAesCtrRelease(ctr);
+					printf("Failed to decrypt dev flash ctr!\n");
 					return false;
 				}
 
 				LpsAesCtrRelease(ctr);
 			}
-			else return false;
+			else {
+				printf("Invalid dev flash decrypt algorithm!\n");
+				return false; 
+			}
 
 			if (compressed) {
 				pkg.memory = std::make_unique<uint8_t[]>(pkg.hdr.contentDataSize);
@@ -470,14 +535,21 @@ loadDevFlash(
 					pkg.hdr.contentCompressedSize,
 					pkg.memory.get(),
 					pkg.hdr.contentDataSize,
-					outSize))
+					outSize)) {
+					printf("Failed to inflate dev flash file!\n");
 					return false;
-				if (outSize != pkg.hdr.contentDataSize) return false;
+				}
+				if (outSize != pkg.hdr.contentDataSize) {
+					printf("Unexpected dev flash size!\n");
+					return false;
+				}
 			}
 			else {
-				if (pkg.hdr.contentCompressedSize != pkg.hdr.contentDataSize)
+				if (pkg.hdr.contentCompressedSize != pkg.hdr.contentDataSize) {
+					printf("Unexpected dev flash size!\n");
 					return false;
-				
+				}
+
 				pkg.memory = std::make_unique<uint8_t[]>(pkg.hdr.contentDataSize);
 
 				memcpy(
@@ -487,7 +559,10 @@ loadDevFlash(
 				);
 			}
 		}
-		else return false;
+		else { 
+			printf("Invalid segment type!\n");
+			return false; 
+		}
 	}
 
 	return true;
@@ -497,16 +572,19 @@ bool
 installUpdatePackage(
 	const UpdatePackage& pkg,
 	const TarEntry& entry,
+	const KeyStorage& keyStorage,
 	std::vector<FirmwareFileMetadata>& metaList,
 	const char* fwDirectory) {
-	if (!(pkg.memory.get() && fwDirectory)) return false;
+	if (!(pkg.memory.get() && fwDirectory && keyStorage)) return false;
 
 	const uint8_t* const pkgMemory{ pkg.memory.get() };
 
 	std::vector<TarEntry> tarEntries{};
-	if (!parseTarFile(pkgMemory, pkg.hdr.contentDataSize, tarEntries)) return false;
+	if (!parseTarFile(pkgMemory, pkg.hdr.contentDataSize, tarEntries)) {
+		printf("Failed to parse update package .tar!\n");
+		return false;
+	}
 
-	logTarEntries(tarEntries);
 	std::filesystem::path basePath{ fwDirectory };
 
 	for (uint64_t i{ 0 }; i < tarEntries.size(); ++i) {
@@ -549,6 +627,17 @@ installUpdatePackage(
 		}
 
 		if (!isDir) {
+			bool needsDecrypt{ false };
+
+			if (ePath.extension() == ".sprx") {
+				ePath.replace_extension(".prx");
+				needsDecrypt = true;
+			}
+			if (ePath.extension() == ".self") {
+				ePath.replace_extension(".elf");
+				needsDecrypt = true;
+			}
+
 			std::ofstream ofile{
 				ePath,
 				std::ios::binary | std::ios::out | std::ios::trunc
@@ -559,13 +648,33 @@ installUpdatePackage(
 				return false;
 			}
 
-			if (eHdr.size > 0) {
-				const uint8_t* fileMemory = pkgMemory + fileEntry.dataOffset;
+			printf("Installing %s\n", tarName.c_str());
 
-				ofile.write(
-					reinterpret_cast<const char*>(fileMemory),
-					static_cast<std::streamsize>(eHdr.size)
-				);
+			if (eHdr.size > 0) {
+				const uint8_t* fileMemory{ pkgMemory + fileEntry.dataOffset };
+				const uint64_t fileSize{ fileEntry.header.size };
+
+				if (needsDecrypt) {
+					size_t elfSize{ 0 };
+					LpsSelfToElf(keyStorage, fileMemory, fileSize, nullptr, 0, elfSize);
+
+					std::vector<uint8_t> elf(elfSize);
+					if (!LpsSelfToElf(keyStorage, fileMemory, fileSize, elf.data(), elf.size(), elfSize)) {
+						printf("Failed to decrypt self/sprx %s!\n", eHdr.name);
+						return false;
+					}
+
+					ofile.write(
+						reinterpret_cast<const char*>(elf.data()),
+						elfSize
+					);
+				}
+				else {
+					ofile.write(
+						reinterpret_cast<const char*>(fileMemory),
+						fileSize
+					);
+				}
 			}
 
 			if (!ofile) {
@@ -584,6 +693,7 @@ bool
 installUpdateFiles(
 	ScePupSegmentEntry segment,
 	uint8_t* pupMemory,
+	const KeyStorage& keyStorage,
 	const std::unordered_map<std::string, CertifiedFile>& overlayMap,
 	const char* fwDirectory) {
 	if (!(pupMemory && segment.id == static_cast<uint64_t>(SegmentId::UpdateFiles))) return false;
@@ -592,7 +702,10 @@ installUpdateFiles(
 	uint64_t tarSize{ segment.size };
 
 	std::vector<TarEntry> entries{};
-	if (!parseTarFile(tarMemory, tarSize, entries)) return false;
+	if (!parseTarFile(tarMemory, tarSize, entries)) {
+		printf("Failed to parse update_files.tar!\n");
+		return false;
+	}
 
 	std::vector<FirmwareFileMetadata> metaList{};
 
@@ -611,13 +724,21 @@ installUpdateFiles(
 			tarMemory + entry.dataOffset,
 			entry,
 			cf,
-			devPkg)) return false;
+			devPkg)) {
+			printf("Failed to load dev_flash!\n");
+			return false;
+		}
 
 		if (!installUpdatePackage(
 			devPkg,
 			entry,
+			keyStorage,
 			metaList,
-			fwDirectory)) return false;
+			fwDirectory)) {
+			printf("Failed to install %s!\n",
+				entry.header.name);
+			return false;
+		}
 	}
 
 	//TODO: Write metalist to file
@@ -698,10 +819,16 @@ LpsFirmwareUpdate(
 		return false;//For now do not support any firmware from 3.55 or lower
 	}
 
-	LpsUnloadKeyStorage(keyStorage);
-
-	if(!installUpdateFiles(getSegmentById(SegmentId::UpdateFiles, entries), pupMemory, overlayMap, fwDirectory))
+	if (!installUpdateFiles(getSegmentById(SegmentId::UpdateFiles, entries),
+		pupMemory,
+		keyStorage,
+		overlayMap,
+		fwDirectory)) {
+		LpsUnloadKeyStorage(keyStorage);
 		return false;
+	}
+
+	LpsUnloadKeyStorage(keyStorage);
 
 	std::filesystem::path versionPath{ fwDirectory };
 	versionPath /= "version.txt";
