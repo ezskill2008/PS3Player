@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <unordered_map>
 #include <array>
+#include <iostream>
 
 const char* kPupMagic{ "SCEUF\0\0\0" };
 const char* kSceMagic{ "SCE\0" };
@@ -78,10 +79,7 @@ struct CfSegmentCertificationHeader {
 };
 
 struct CfAttribute {
-	uint8_t signatureType2[0x60]{};
-	uint8_t signatureType3[0x20]{};
-	uint8_t signatureType6[0x40]{};
-	uint8_t encryptionParams[0x20]{};
+	uint8_t					data[0x10]{};
 };
 
 struct CfOptionalHeader {
@@ -102,6 +100,52 @@ struct CertifiedFile {
 	CfHeader		header{};
 	KeyValue		encryptionRoot{};
 	CfCertification	certification{};
+};
+
+struct UpdatePackageHeader {
+	uint32_t version;
+	uint32_t softType;
+	uint64_t revision;
+	uint64_t patchId;
+	uint64_t contentDataSize;
+	uint64_t contentCompressedSize;
+	uint32_t attribute;
+	uint32_t region;
+	uint64_t imageOffset;
+	uint64_t reserved;
+};
+
+struct UpdatePackageContentsHeader {
+	uint64_t version;
+	uint64_t headerSize;
+	uint64_t chunkOffset;
+	uint64_t chunkSize;
+	uint64_t currentChunk;
+	uint64_t totalChunks;
+	uint64_t reserved[2];
+};
+
+struct UpdatePackage {
+	UpdatePackageHeader			hdr{};
+	UpdatePackageContentsHeader	contentsHdr{};
+	std::unique_ptr<uint8_t[]>	memory{};
+};
+
+
+struct FirmwareFileMetadata {
+	std::string					path;
+	uint32_t					mode;
+	uint32_t					uid;
+	uint32_t					gid;
+	uint64_t					size;
+	uint64_t					modificationTime;
+
+	enum class Type {
+		Regular,
+		Directory,
+		SymbolicLink,
+		HardLink
+	} type;
 };
 
 ScePupSegmentEntry
@@ -144,6 +188,27 @@ getOriginalPkgName(const std::string& name) {
 		return name.substr(0, name.size() - suffix.size());
 
 	return {};
+}
+
+bool
+isDirectory(const TarHeader& hdr) {
+	// Standard TAR directory.
+	if (hdr.typeflag == '5')
+		return true;
+
+	// Common V7 TAR convention.
+	if (hdr.name[strlen(hdr.name) - 1] == '/')
+		return true;
+
+	return false;
+}
+
+std::string
+getTarName(const TarHeader& hdr) {
+	size_t len{ strnlen(hdr.name, sizeof(hdr.name)) };
+	std::string name{ hdr.name, len };
+
+	return name;
 }
 
 bool
@@ -259,10 +324,7 @@ loadCertifiedFile(
 	cf.certification.attributes.resize(certHeader.attrEntryNum);
 	for (uint64_t i{ 0 }; i < certHeader.attrEntryNum; ++i) {
 		CfAttribute& attr{ cf.certification.attributes[i] };
-		reader.ReadBytes(&attr.signatureType2[0], 0x60);
-		reader.ReadBytes(&attr.signatureType3[0], 0x20);
-		reader.ReadBytes(&attr.signatureType6[0], 0x40);
-		reader.ReadBytes(&attr.encryptionParams[0], 0x20);
+		reader.ReadBytes(&attr.data[0], 0x10);
 	}
 
 	const uint64_t optHdrSize{ cf.certification.header.optionalHeaderSize };
@@ -325,12 +387,195 @@ loadSpkgHdr(
 }
 
 bool
-installDevFlash(
+loadDevFlash(
 	uint8_t* memory,
 	TarEntry tarEntry,
 	const CertifiedFile& overlay,
+	UpdatePackage& pkg) {
+	if (!memory) return false;
+
+	for (const CfSegmentCertificationHeader& segHdr : overlay.certification.segments) {
+		StreamReader reader{ memory + segHdr.segmentOffset, segHdr.segmentSize };
+
+		if (segHdr.segmentType == 1) {
+			pkg.hdr.version = reader.Read32Be();
+			pkg.hdr.softType = reader.Read32Be();
+			pkg.hdr.revision = reader.Read64Be();
+			pkg.hdr.patchId = reader.Read64Be();
+			pkg.hdr.contentDataSize = reader.Read64Be();
+			pkg.hdr.contentCompressedSize = reader.Read64Be();
+			pkg.hdr.attribute = reader.Read32Be();
+			pkg.hdr.region = reader.Read32Be();
+			pkg.hdr.imageOffset = reader.Read64Be();
+			pkg.hdr.reserved = reader.Read64Be();
+
+			if (pkg.hdr.version != 3) return false;
+		}
+		else if (segHdr.segmentType == 2) {
+			pkg.contentsHdr.version = reader.Read64Be();
+			pkg.contentsHdr.headerSize = reader.Read64Be();
+			pkg.contentsHdr.chunkOffset = reader.Read64Be();
+			pkg.contentsHdr.chunkSize = reader.Read64Be();
+			pkg.contentsHdr.currentChunk = reader.Read64Be();
+			pkg.contentsHdr.totalChunks = reader.Read64Be();
+			pkg.contentsHdr.reserved[0] = reader.Read64Be();
+			pkg.contentsHdr.reserved[1] = reader.Read64Be();
+
+			if (pkg.contentsHdr.version != 3
+				|| pkg.contentsHdr.headerSize != 0x40
+				|| pkg.contentsHdr.currentChunk > pkg.contentsHdr.totalChunks
+				|| pkg.contentsHdr.totalChunks != 1
+				|| pkg.contentsHdr.chunkSize != pkg.hdr.contentDataSize) return false;
+		}
+		else if (segHdr.segmentType == 3) {
+			const bool compressed{ segHdr.compressionAlgorithm == 2 };
+
+			KeyValue decryptKeys{};
+			memcpy(&decryptKeys.erk, overlay.certification.attributes[segHdr.keyIndex].data, 0x10);
+			memcpy(&decryptKeys.riv, overlay.certification.attributes[segHdr.ivIndex].data, 0x10);
+
+			if (segHdr.encryptionAlgorithm == 2) {//CBC
+				AesCbcCfb cfb{};
+				if (!LpsAesCbcCfbCreate(decryptKeys, cfb)) return false;
+
+				if (!LpsAesCbcCfbDecrypt(cfb, decryptKeys.riv,
+					reader.GetPtr(), reader.GetPtr(),
+					pkg.hdr.contentCompressedSize)) {
+					LpsAesCbcCfbRelease(cfb);
+					return false;
+				}
+
+				LpsAesCbcCfbRelease(cfb);
+			}
+			else if (segHdr.encryptionAlgorithm == 3) {//CTR
+				AesCtr ctr{};
+				if (!LpsAesCtrCreate(decryptKeys, ctr)) return false;
+
+				if (!LpsAesCtrDecrypt(ctr,
+					reader.GetPtr(), reader.GetPtr(),
+					pkg.hdr.contentCompressedSize)) {
+					LpsAesCtrRelease(ctr);
+					return false;
+				}
+
+				LpsAesCtrRelease(ctr);
+			}
+			else return false;
+
+			if (compressed) {
+				pkg.memory = std::make_unique<uint8_t[]>(pkg.hdr.contentDataSize);
+				size_t outSize{};
+
+				if (!LpsInflate(reader.GetPtr(),
+					pkg.hdr.contentCompressedSize,
+					pkg.memory.get(),
+					pkg.hdr.contentDataSize,
+					outSize))
+					return false;
+				if (outSize != pkg.hdr.contentDataSize) return false;
+			}
+			else {
+				if (pkg.hdr.contentCompressedSize != pkg.hdr.contentDataSize)
+					return false;
+				
+				pkg.memory = std::make_unique<uint8_t[]>(pkg.hdr.contentDataSize);
+
+				memcpy(
+					pkg.memory.get(),
+					reader.GetPtr(),
+					pkg.hdr.contentCompressedSize
+				);
+			}
+		}
+		else return false;
+	}
+
+	return true;
+}
+
+bool
+installUpdatePackage(
+	const UpdatePackage& pkg,
+	const TarEntry& entry,
+	std::vector<FirmwareFileMetadata>& metaList,
 	const char* fwDirectory) {
-	if (!(memory && fwDirectory)) return false;
+	if (!(pkg.memory.get() && fwDirectory)) return false;
+
+	const uint8_t* const pkgMemory{ pkg.memory.get() };
+
+	std::vector<TarEntry> tarEntries{};
+	if (!parseTarFile(pkgMemory, pkg.hdr.contentDataSize, tarEntries)) return false;
+
+	logTarEntries(tarEntries);
+	std::filesystem::path basePath{ fwDirectory };
+
+	for (uint64_t i{ 0 }; i < tarEntries.size(); ++i) {
+		const TarEntry& fileEntry{ tarEntries[i] };
+		const TarHeader& eHdr{ fileEntry.header };
+		const bool isDir{ isDirectory(eHdr) };
+
+		FirmwareFileMetadata metadata{};
+		metadata.path = eHdr.name;
+		metadata.mode = eHdr.mode;
+		metadata.uid = eHdr.uid;
+		metadata.gid = eHdr.gid;
+		metadata.size = eHdr.size;
+		metadata.modificationTime = eHdr.mtime;
+		metadata.type = isDir
+			? FirmwareFileMetadata::Type::Directory
+			: FirmwareFileMetadata::Type::Regular;
+
+		metaList.emplace_back(metadata);
+
+		std::filesystem::path ePath{ basePath };
+		std::string tarName{ getTarName(eHdr) };
+		std::replace(tarName.begin(), tarName.end(), '/', '\\');
+		ePath.append(tarName);
+
+		std::error_code ec{};
+		if (isDir) {
+			std::filesystem::create_directories(ePath, ec);
+		}
+		else {
+			std::filesystem::create_directories(ePath.parent_path(), ec);
+		}
+
+		if (ec) {
+			printf("Failed to create directory: %s\n", ePath.string().c_str());
+			printf("Error: %s\n", ec.message().c_str());
+			printf("Error code: %d\n", ec.value());
+
+			return false;
+		}
+
+		if (!isDir) {
+			std::ofstream ofile{
+				ePath,
+				std::ios::binary | std::ios::out | std::ios::trunc
+			};
+
+			if (!ofile.is_open()) {
+				printf("Failed to open file: %s\n", ePath.string().c_str());
+				return false;
+			}
+
+			if (eHdr.size > 0) {
+				const uint8_t* fileMemory = pkgMemory + fileEntry.dataOffset;
+
+				ofile.write(
+					reinterpret_cast<const char*>(fileMemory),
+					static_cast<std::streamsize>(eHdr.size)
+				);
+			}
+
+			if (!ofile) {
+				printf("Failed to write file: %s\n", ePath.string().c_str());
+				return false;
+			}
+
+			ofile.close();
+		}
+	}
 
 	return true;
 }
@@ -349,9 +594,7 @@ installUpdateFiles(
 	std::vector<TarEntry> entries{};
 	if (!parseTarFile(tarMemory, tarSize, entries)) return false;
 
-	printf("update_files.tar\n");
-	logTarEntries(entries);
-	printf("\n");
+	std::vector<FirmwareFileMetadata> metaList{};
 
 	for (const TarEntry& entry : entries) {
 		const auto& pair{ overlayMap.find(entry.header.name) };
@@ -360,13 +603,24 @@ installUpdateFiles(
 
 		std::string name{ entry.header.name };
 
-		if (name.starts_with("dev_flash_")
-			&& !installDevFlash(
-				tarMemory + entry.dataOffset,
-				entry,
-				cf,
-				fwDirectory)) return false;
+		UpdatePackage devPkg{};
+
+		if (!name.starts_with("dev_flash")) continue;
+
+		if (!loadDevFlash(
+			tarMemory + entry.dataOffset,
+			entry,
+			cf,
+			devPkg)) return false;
+
+		if (!installUpdatePackage(
+			devPkg,
+			entry,
+			metaList,
+			fwDirectory)) return false;
 	}
+
+	//TODO: Write metalist to file
 
 	return true;
 }
@@ -446,7 +700,18 @@ LpsFirmwareUpdate(
 
 	LpsUnloadKeyStorage(keyStorage);
 
-	return installUpdateFiles(getSegmentById(SegmentId::UpdateFiles, entries), pupMemory, overlayMap, fwDirectory);
+	if(!installUpdateFiles(getSegmentById(SegmentId::UpdateFiles, entries), pupMemory, overlayMap, fwDirectory))
+		return false;
+
+	std::filesystem::path versionPath{ fwDirectory };
+	versionPath /= "version.txt";
+	ScePupSegmentEntry vrsSegment{ getSegmentById(SegmentId::Version, entries) };
+
+	std::ofstream oversion{ versionPath.string().c_str(), std::ios::binary | std::ios::out };
+	oversion.write((char*)pupMemory + vrsSegment.offset, vrsSegment.size);
+	oversion.flush();
+
+	return true;
 }
 
 FirmwareVersion

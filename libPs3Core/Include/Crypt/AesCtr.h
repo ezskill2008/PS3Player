@@ -118,3 +118,26 @@ LPS_API bool LpsAesCbcDecrypt(
 	const void* in,
 	void* out,
 	size_t size);
+
+/* ---- AES-128 CBC-CFB (PS3) ---- */
+
+typedef struct AesCbcCfb_T* AesCbcCfb;
+
+/* Imports the key (first 16 bytes of erk). kv.riv is stored as the default IV. */
+LPS_API bool LpsAesCbcCfbCreate(
+	const KeyValue& kv,
+	AesCbcCfb& ctx);
+
+LPS_API void LpsAesCbcCfbRelease(
+	AesCbcCfb& ctx);
+
+/* CFB-128 decrypt. iv is 16 bytes, or nullptr to use kv.riv. in and out may be
+   the same pointer (in-place). Size can be any value, a trailing partial block
+   is handled. The stored IV is not modified: each call starts a fresh chain.
+   Thread safe. */
+LPS_API bool LpsAesCbcCfbDecrypt(
+	AesCbcCfb ctx,
+	const uint8_t* iv,
+	const void* in,
+	void* out,
+	size_t size);

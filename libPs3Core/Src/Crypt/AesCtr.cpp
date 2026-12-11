@@ -29,6 +29,13 @@ struct AesCbc_T {
 	uint8_t					iv[AES_RIV_SIZE]{};
 };
 
+struct AesCbcCfb_T {
+	BCRYPT_ALG_HANDLE		alg{ nullptr };
+	BCRYPT_KEY_HANDLE		key{ nullptr };
+	std::vector<uint8_t>	keyObject;
+	uint8_t					iv[AES_RIV_SIZE]{};
+};
+
 namespace {
 /* out = iv + add, 128-bit big endian */
 void
@@ -410,6 +417,138 @@ LpsAesCbcDecrypt(
 			return false;
 
 		std::memcpy(chain, nextIv, AES_RIV_SIZE);
+		src += n;
+		dst += n;
+		size -= n;
+	}
+
+	return true;
+}
+
+/* ---- AES-128 CBC-CFB ---- */
+
+bool
+LpsAesCbcCfbCreate(
+	const KeyValue& kv,
+	AesCbcCfb& ctx) {
+	ctx = nullptr;
+
+	AesCbcCfb_T* c{ new (std::nothrow) AesCbcCfb_T{} };
+	if (!c)
+		return false;
+
+	std::memcpy(c->iv, kv.riv, AES_RIV_SIZE);
+
+	bool ok{ false };
+	do {
+		if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&c->alg, BCRYPT_AES_ALGORITHM, nullptr, 0)))
+			break;
+
+		// Raw block cipher, the chaining is done by hand below.
+		if (!BCRYPT_SUCCESS(BCryptSetProperty(
+			c->alg, BCRYPT_CHAINING_MODE,
+			reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_ECB)),
+			sizeof(BCRYPT_CHAIN_MODE_ECB), 0)))
+			break;
+
+		DWORD objLen{ 0 };
+		DWORD got{ 0 };
+		if (!BCRYPT_SUCCESS(BCryptGetProperty(
+			c->alg, BCRYPT_OBJECT_LENGTH,
+			reinterpret_cast<PUCHAR>(&objLen), sizeof(objLen), &got, 0)))
+			break;
+
+		c->keyObject.resize(objLen);
+		if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(
+			c->alg, &c->key,
+			c->keyObject.data(), objLen,
+			const_cast<PUCHAR>(kv.erk), 16, 0)))
+			break;
+
+		ok = true;
+	} while (false);
+
+	if (!ok) {
+		if (c->key) BCryptDestroyKey(c->key);
+		if (c->alg) BCryptCloseAlgorithmProvider(c->alg, 0);
+		delete c;
+		return false;
+	}
+
+	ctx = c;
+	return true;
+}
+
+void
+LpsAesCbcCfbRelease(
+	AesCbcCfb& ctx) {
+	if (!ctx)
+		return;
+	if (ctx->key) BCryptDestroyKey(ctx->key);
+	if (ctx->alg) BCryptCloseAlgorithmProvider(ctx->alg, 0);
+	SecureZeroMemory(ctx->keyObject.data(), ctx->keyObject.size());
+	delete ctx;
+	ctx = nullptr;
+}
+
+bool
+LpsAesCbcCfbDecrypt(
+	AesCbcCfb ctx,
+	const uint8_t* iv,
+	const void* in,
+	void* out,
+	size_t size) {
+	if (!ctx || (size && (!in || !out)))
+		return false;
+	if (size == 0)
+		return true;
+
+	uint8_t chain[AES_RIV_SIZE];
+	std::memcpy(chain, iv ? iv : ctx->iv, AES_RIV_SIZE);
+
+	const uint8_t* src{ static_cast<const uint8_t*>(in) };
+	uint8_t* dst{ static_cast<uint8_t*>(out) };
+
+	uint8_t ksIn[KS_BATCH_BLOCKS * AES_BLOCK_SIZE];
+	uint8_t ks[KS_BATCH_BLOCKS * AES_BLOCK_SIZE];
+
+	while (size > 0) {
+		size_t n{ std::min(size, KS_BATCH_BLOCKS * AES_BLOCK_SIZE) };
+		size_t blocks{ (n + AES_BLOCK_SIZE - 1) / AES_BLOCK_SIZE };
+
+		// Keystream inputs: chain, C0, C1, ... (ciphertext is known up front,
+		// so all blocks can be encrypted in one call).
+		std::memcpy(ksIn, chain, AES_BLOCK_SIZE);
+		if (blocks > 1)
+			std::memcpy(ksIn + AES_BLOCK_SIZE, src, (blocks - 1) * AES_BLOCK_SIZE);
+
+		// Next chain value = last full ciphertext block. Save it before the
+		// XOR below, as in-place decrypt overwrites it. A partial block can
+		// only be the final one, so no chain is needed after it.
+		if (n % AES_BLOCK_SIZE == 0)
+			std::memcpy(chain, src + n - AES_BLOCK_SIZE, AES_BLOCK_SIZE);
+
+		ULONG written{ 0 };
+		NTSTATUS st{ BCryptEncrypt(
+			ctx->key,
+			ksIn, static_cast<ULONG>(blocks * AES_BLOCK_SIZE),
+			nullptr, nullptr, 0,
+			ks, static_cast<ULONG>(blocks * AES_BLOCK_SIZE),
+			&written, 0) };
+		if (!BCRYPT_SUCCESS(st) || written != blocks * AES_BLOCK_SIZE)
+			return false;
+
+		size_t i{ 0 };
+		for (; i + 8 <= n; i += 8) {
+			uint64_t a{ 0 }, b{ 0 };
+			std::memcpy(&a, src + i, 8);
+			std::memcpy(&b, ks + i, 8);
+			a ^= b;
+			std::memcpy(dst + i, &a, 8);
+		}
+		for (; i < n; ++i)
+			dst[i] = src[i] ^ ks[i];
+
 		src += n;
 		dst += n;
 		size -= n;
