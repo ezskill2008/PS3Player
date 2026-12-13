@@ -145,7 +145,6 @@
   <ItemGroup>
     <ClCompile Include="Core\Main.cpp" />
     <ClCompile Include="DissAsm\DissAsm.cpp" />
-    <ClCompile Include="Elf\Elf.cpp" />
     <ClCompile Include="Emu\Emu.cpp" />
     <ClCompile Include="Emu\PPU\PPU.cpp" />
     <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
@@ -158,7 +157,6 @@
   <ItemGroup>
     <ClInclude Include="Core\GuestMem.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
-    <ClInclude Include="Elf\Elf.h" />
     <ClInclude Include="Emu\Emu.h" />
     <ClInclude Include="Emu\HLE\HLERegistry.h" />
     <ClInclude Include="Emu\PPU\PPU.h" />

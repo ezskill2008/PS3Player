@@ -1,10 +1,11 @@
 #pragma once
-#include <PS3Player/Elf/Elf.h>
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
 
 #define LC_INSTRUCTION_LENGTH 64
 
 struct PPU;
+struct Elf64_Program;
+struct GuestMem;
 
 struct DissassemblyOptions {
 	bool		includePc{ false };

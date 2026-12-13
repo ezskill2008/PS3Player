@@ -1,4 +1,3 @@
-#include <PS3Player/Elf/Elf.h>
 #include <PS3Player/DissAsm/DissAsm.h>
 
 #include <PS3Player/Emu/Process.h>
@@ -39,7 +38,6 @@ int main() {
 #if _DEBUG
 	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
-
 	EmuConfig cfg{};
 	cfg.keyFilePath = "D:\\keys.txt";
 	cfg.fwDirectory = "D:\\CEX";

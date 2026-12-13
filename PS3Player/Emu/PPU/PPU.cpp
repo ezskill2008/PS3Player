@@ -26,7 +26,7 @@ constexpr auto ops_val(const Arr& a) {
     [[maybe_unused]] const auto [__VA_ARGS__] = \
         detail::ops_val<OPS_NARGS(__VA_ARGS__)>(ppu.operands)
 
-#define XER_SO static_cast<uint64_t>(1 << 31)
+#define XER_SO static_cast<uint64_t>(1ull << 31)
 #define XER_OV static_cast<uint64_t>(1 << 30)
 #define XER_CA static_cast<uint64_t>(1 << 29)
 #define CR_LT static_cast<uint8_t>(0b1000)
@@ -163,7 +163,7 @@ namespace fixedp {
 #pragma region fixed point load
 void
 lbz(PPU& ppu) {
-	DEFINE_OPS(rd, ra, d);
+	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
@@ -173,7 +173,7 @@ lbz(PPU& ppu) {
 
 void
 lbzu(PPU& ppu) {
-	DEFINE_OPS(rd, ra, d);
+	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
@@ -205,7 +205,7 @@ lbzux(PPU& ppu) {
 
 void
 lhz(PPU& ppu) {
-	DEFINE_OPS(rd, ra, d);
+	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
@@ -215,7 +215,7 @@ lhz(PPU& ppu) {
 
 void
 lhzu(PPU& ppu) {
-	DEFINE_OPS(rd, ra, d);
+	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
@@ -1144,7 +1144,7 @@ mfcr(PPU& ppu) {
 #pragma endregion
 }
 
-constexpr static instructionOp insts[197]{
+constexpr static instructionOp insts[198]{
 	nullptr,	//0
 	nullptr,	//1
 	nullptr,	//2
@@ -1342,9 +1342,10 @@ constexpr static instructionOp insts[197]{
 	nullptr,	//194
 	nullptr,	//195
 	nullptr,	//196
+	nullptr,	//197
 };
 
-static_assert(static_cast<size_t>(InstMnemonic::Mtfsb1) == _countof(insts));
+static_assert(static_cast<size_t>(InstMnemonic::Mtfsb1) + 1 == _countof(insts));
 
 bool
 PPUCycle(

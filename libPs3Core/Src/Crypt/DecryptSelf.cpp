@@ -82,6 +82,34 @@ struct Work {
 };
 } // namespace
 
+ElfEncryption
+LpsGetElfEncryption(
+	const void* data,
+	size_t size) {
+	constexpr uint32_t ELF_MAGIC{ 0x7F454C46 };	// "\x7F" "ELF"
+	constexpr uint16_t KEY_REVISION_DEBUG{ 0x8000 };
+
+	if (!data || size < sizeof(uint32_t))
+		return ElfEncryption::Invalid;
+
+	const uint8_t* p{ static_cast<const uint8_t*>(data) };
+	const uint32_t magic{ LcBe32(p) };
+
+	if (magic == ELF_MAGIC)
+		return ElfEncryption::None;
+
+	if (magic != SCE_MAGIC || size < SCE_HEADER_SIZE)
+		return ElfEncryption::Invalid;
+
+	// SCE header: +8 key revision, +10 type
+	if (LcBe16(p + 10) != SCE_TYPE_SELF)
+		return ElfEncryption::Invalid;	// e.g. PKG or RVK
+
+	return LcBe16(p + 8) == KEY_REVISION_DEBUG
+		? ElfEncryption::FakeSelf
+		: ElfEncryption::Encrypted;
+}
+
 LPS_API bool 
 LpsSelfToElf(
 	KeyStorage keys,
