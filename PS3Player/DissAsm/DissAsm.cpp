@@ -1,9 +1,13 @@
 #include <PS3Player/DissAsm/DissAsm.h>
+#include <PS3Player/Emu/PPU/PPU.h>
 
 #include <string>
 #include <format>
 #include <sstream>
 #include <iomanip>
+#include <cstdio>
+#include <cstring>
+#include <cinttypes>
 
 constexpr static const char* gMnemonicStrs[]{
 	"none",
@@ -891,4 +895,68 @@ OutputDissassemblyToStdOut(
 	}
 
 	return true;
+}
+
+void
+PPUDump(const PPU& ppu) {
+	const PPURegisters& r{ ppu.reg };
+
+	printf("\n==== PPU dump ====\n");
+
+	// ---- Current instruction ---------------------------------------------------------
+	char disasm[LC_INSTRUCTION_LENGTH]{};
+	getInstructionString(ppu.inst, disasm, ppu.cia);
+
+	printf("CIA    %08X   PC %08X\n", ppu.cia, r.pc);
+	printf("INST   %08X   %s\n", ppu.inst.raw, disasm);
+
+	printf("OPS   ");
+	for (uint32_t i{ 0 }; i < std::size(ppu.operands); ++i)
+		printf(" [%u]=%016" PRIX64, i, ppu.operands[i]);
+	printf("\n");
+
+	// ---- Special registers --------------------------------------------------------------
+	printf("\nLR     %016" PRIX64 "\n", r.lr);
+	printf("CTR    %016" PRIX64 "\n", r.ctr);
+	printf("VRSAVE %08X\n", r.vrsave);
+
+	printf("XER    %016" PRIX64 "   SO=%u OV=%u CA=%u BC=%u\n",
+		r.xer,
+		static_cast<uint32_t>((r.xer >> 31) & 1),
+		static_cast<uint32_t>((r.xer >> 30) & 1),
+		static_cast<uint32_t>((r.xer >> 29) & 1),
+		static_cast<uint32_t>(r.xer & 0x7F));
+
+	// CR0 is the most significant nibble; within a field: LT GT EQ SO
+	printf("CR     %08X  ", r.cr);
+	for (uint32_t i{ 0 }; i < 8; ++i) {
+		const uint32_t f{ (r.cr >> (28 - i * 4)) & 0xF };
+		printf(" %u:%c%c%c%c", i,
+			(f & 8) ? 'L' : '-',
+			(f & 4) ? 'G' : '-',
+			(f & 2) ? 'E' : '-',
+			(f & 1) ? 'S' : '-');
+	}
+	printf("\n");
+
+	// ---- GPR ---------------------------------------------------------------------------------
+	printf("\nGPR\n");
+	for (uint32_t i{ 0 }; i < 32; i += 2)
+		printf("r%-2u %016" PRIX64 "   r%-2u %016" PRIX64 "\n", i, r.gpr[i], i + 1, r.gpr[i + 1]);
+
+	// ---- FPR ---------------------------------------------------------------------------------
+	printf("\nFPR\n");
+	for (uint32_t i{ 0 }; i < 32; ++i)
+		printf("f%-2u %016" PRIX64 "   %g\n", i, r.fpr[i], r.GetFprDouble(static_cast<int>(i)));
+
+	// ---- VMX ---------------------------------------------------------------------------------
+	// Words are printed in memory order: w0 w1 w2 w3
+	printf("\nVR\n");
+	for (uint32_t i{ 0 }; i < 32; ++i) {
+		uint32_t w[4]{};
+		std::memcpy(w, &r.vmx[i], sizeof(w));
+		printf("v%-2u %08X %08X %08X %08X\n", i, w[0], w[1], w[2], w[3]);
+	}
+
+	printf("==== end dump ====\n");
 }

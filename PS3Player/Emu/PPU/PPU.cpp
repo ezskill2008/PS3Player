@@ -1,5 +1,5 @@
-#include <PS3Player/Emu/PPU.h>
-#include <PS3Player/Emu/PPUFetch.h>
+#include <PS3Player/Emu/PPU/PPU.h>
+#include <PS3Player/Emu/PPU/PPUFetch.h>
 #include <PS3Player/DissAsm/DissAsm.h>
 
 #include <tuple>
@@ -1105,16 +1105,16 @@ mtspr(PPU& ppu) {
 
 void
 mfspr(PPU& ppu) {
-	DEFINE_OPS(spr, rs);
+	DEFINE_OPS(rd, spr);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t n{ ppu.inst.Spr() };
 	constexpr uint64_t XER_MASK{ 0xE000007Full };
 
 	switch (n) {
-	case 1:   gpr[rs] = ppu.reg.xer & XER_MASK; break;
-	case 8:   gpr[rs] = ppu.reg.lr; break;
-	case 9:   gpr[rs] = ppu.reg.ctr; break;
-	case 256: gpr[rs] = ppu.reg.vrsave; break;
+	case 1:   gpr[rd] = ppu.reg.xer & XER_MASK; break;
+	case 8:   gpr[rd] = ppu.reg.lr; break;
+	case 9:   gpr[rd] = ppu.reg.ctr; break;
+	case 256: gpr[rd] = ppu.reg.vrsave; break;
 	default: break;
 	}
 }

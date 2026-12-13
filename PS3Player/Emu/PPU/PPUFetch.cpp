@@ -1,4 +1,4 @@
-#include <PS3Player/Emu/PPUFetch.h>
+#include <PS3Player/Emu/PPU/PPUFetch.h>
 
 static inline uint64_t
 sext(int64_t v) {

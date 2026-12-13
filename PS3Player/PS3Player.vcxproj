@@ -146,18 +146,28 @@
     <ClCompile Include="Core\Main.cpp" />
     <ClCompile Include="DissAsm\DissAsm.cpp" />
     <ClCompile Include="Elf\Elf.cpp" />
-    <ClCompile Include="Emu\PPU.cpp" />
-    <ClCompile Include="Emu\PPUFetch.cpp" />
-    <ClCompile Include="Emu\PPUInstructions.cpp" />
+    <ClCompile Include="Emu\Emu.cpp" />
+    <ClCompile Include="Emu\PPU\PPU.cpp" />
+    <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
+    <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
+    <ClCompile Include="Emu\Process.cpp" />
+    <ClCompile Include="Vfs\Vfs.cpp" />
+    <ClCompile Include="Vfs\VfsHost.cpp" />
+    <ClCompile Include="Vfs\VfsIso.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Core\GuestMem.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="Elf\Elf.h" />
+    <ClInclude Include="Emu\Emu.h" />
     <ClInclude Include="Emu\HLE\HLERegistry.h" />
-    <ClInclude Include="Emu\PPU.h" />
-    <ClInclude Include="Emu\PPUFetch.h" />
-    <ClInclude Include="Emu\PPUInstructions.h" />
+    <ClInclude Include="Emu\PPU\PPU.h" />
+    <ClInclude Include="Emu\PPU\PPUFetch.h" />
+    <ClInclude Include="Emu\PPU\PPUInstructions.h" />
+    <ClInclude Include="Emu\Process.h" />
+    <ClInclude Include="Vfs\Vfs.h" />
+    <ClInclude Include="Vfs\VfsHost.h" />
+    <ClInclude Include="Vfs\VfsIso.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

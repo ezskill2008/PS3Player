@@ -24,13 +24,28 @@
     <ClCompile Include="DissAsm\DissAsm.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Emu\PPU.cpp">
+    <ClCompile Include="Emu\PPU\PPU.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Emu\PPUInstructions.cpp">
+    <ClCompile Include="Emu\PPU\PPUInstructions.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Emu\PPUFetch.cpp">
+    <ClCompile Include="Emu\PPU\PPUFetch.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Emu\Process.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Emu\Emu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Vfs\Vfs.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Vfs\VfsIso.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Vfs\VfsHost.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -44,16 +59,31 @@
     <ClInclude Include="DissAsm\DissAsm.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Emu\PPU.h">
+    <ClInclude Include="Emu\PPU\PPU.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Emu\PPUInstructions.h">
+    <ClInclude Include="Emu\PPU\PPUInstructions.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Emu\PPUFetch.h">
+    <ClInclude Include="Emu\PPU\PPUFetch.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\HLE\HLERegistry.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\Emu.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\Process.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Vfs\Vfs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Vfs\VfsIso.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Vfs\VfsHost.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

@@ -89,8 +89,7 @@ LpsSelfToElf(
 	size_t selfSize,
 	void* elfOut,
 	size_t elfOutCapacity,
-	size_t& elfSize)
-{
+	size_t& elfSize) {
 	elfSize = 0;
 	if (!keys || !selfIn) {
 		printf("LpsSelfToElf: keys or input buffer is null!\n");

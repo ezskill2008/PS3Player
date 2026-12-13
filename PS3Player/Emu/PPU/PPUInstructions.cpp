@@ -1,4 +1,4 @@
-#include <PS3Player/Emu/PPUInstructions.h>
+#include <PS3Player/Emu/PPU/PPUInstructions.h>
 #include <array>
 
 typedef const InstData& (*selectFn)(const InstField&);
