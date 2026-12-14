@@ -1,97 +1,19 @@
 #include <PS3Player/Emu/Process.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
 
-static const uint8_t kElfMagic[4]{ 0x7F, 'E', 'L', 'F' };
+#define MODULE_NAME_MAX_LEN 27
 
-bool
-readElfEhdr(
-	StreamReader& reader,
-	Elf64_Ehdr& hdr) {
-	if (!reader.GetPtr()) return false;
-
-	reader.SetPosition(0);
-
-	if (!reader.ValidateBytes(kElfMagic, 4)) return false;
-
-	reader.SetPosition(0);
-	reader.ReadBytes(hdr.ident, 16);
-
-	hdr.type = reader.Read16Be();
-	hdr.machine = reader.Read16Be();
-	hdr.version = reader.Read32Be();
-	hdr.entry = reader.Read64Be();
-	hdr.phoff = reader.Read64Be();
-	hdr.shoff = reader.Read64Be();
-	hdr.flags = reader.Read32Be();
-	hdr.ehsize = reader.Read16Be();
-	hdr.phentsize = reader.Read16Be();
-	hdr.phnum = reader.Read16Be();
-	hdr.shentsize = reader.Read16Be();
-	hdr.shnum = reader.Read16Be();
-	hdr.shstrndx = reader.Read16Be();
-
-	if (hdr.machine != EM_PPC64) return false;
-	if (!hdr.version) return false;
-
-	return true;
-}
-
-bool
-readElfPhdr(
-	StreamReader& reader,
-	const Elf64_Ehdr& ehdr,
-	uint16_t index,
-	Elf64_Phdr& hdr) {
-	if (!reader.GetPtr()) return false;
-	if (index >= ehdr.phnum) return false;
-
-	uint64_t off{ ehdr.phoff + (uint64_t)index * ehdr.phentsize };
-	reader.SetPosition(off);
-
-	hdr.type = reader.Read32Be();
-	hdr.flags = reader.Read32Be();
-	hdr.offset = reader.Read64Be();
-	hdr.vaddr = reader.Read64Be();
-	hdr.paddr = reader.Read64Be();
-	hdr.filesz = reader.Read64Be();
-	hdr.memsz = reader.Read64Be();
-	hdr.align = reader.Read64Be();
-
-	return true;
-}
-
-bool
-readOpd(const GuestMem& mem, uint32_t addr, Elf64_Opd& opd) {
-	if (!mem.IsMapped(addr, sizeof(Elf64_Opd))) return false;
-
-	opd.entryPc = mem.Read32(addr);
-	opd.toc = mem.Read32(addr + 4);
-
-	return true;
-}
-
-bool
-readProcParams(StreamReader& reader,
-	const GuestMem& guestMem,
-	const Elf64_Phdr& phdr,
-	SysProcessParam& params) {
-	if (!(reader.GetPtr() && phdr.type == PT_SCE_LICINFO_1)) return false;
-	if (!guestMem.IsMapped(static_cast<uint32_t>(phdr.vaddr), 0x20)) return false;
-	
-	reader.SetPosition(phdr.offset);
-
-	params.size = reader.Read32Be();
-	params.magic = reader.Read32Be();
-	params.version = reader.Read32Be();
-	params.sdkVersion = reader.Read32Be();
-	params.primaryPrio = static_cast<int32_t>(reader.Read32Be());
-	params.primaryStackSize = reader.Read32Be();
-	params.mallocPageSize = reader.Read32Be();
-	params.ppcSeg = reader.Read32Be();
-	params.crashDumpParamAddr = reader.Read32Be();
-
-	return true;
-}
+typedef struct SceModuleInfo {
+	uint16_t	modAttr;
+	uint8_t		modVer[2];
+	char		modName[MODULE_NAME_MAX_LEN];
+	uint8_t		infoVer;
+	uint32_t	gpValue;
+	uint32_t	libentTop;
+	uint32_t	libentBtm;
+	uint32_t	libstubTop;
+	uint32_t	libstubBtm;
+} SceModuleInfo;
 
 bool
 Process::LoadExecutable(
@@ -103,13 +25,21 @@ Process::LoadExecutable(
 
 	StreamReader reader{ elf.data(), elf.size() };
 	Elf64_Program prg{};
-	if (!readElfEhdr(reader, prg.ehdr)) return false;
-	if (!loadSegments(reader, elf.size(), prg)) return false;
+	if (!ReadElfHeaders(reader, prg)) return false;
+
+	std::vector<uint32_t> mappedSegs{};
+	uint32_t segEnd{};
+	if (!loadSegments(reader, prg, 0, mappedSegs, segEnd)) return false;
+
+	if(!(mappedSegs.size() && segEnd > 0)) return false;
+	if (prg.ehdr.type != ET_EXEC) return false;
 
 	// declare readOpd in Elf.h
-	if (!readOpd(mMemory, static_cast<uint32_t>(prg.ehdr.entry), prg.opd)) return false;
+	if (!ReadOpd(mMemory, static_cast<uint32_t>(prg.ehdr.entry), prg.opd)) return false;
 
 	// next: resolve imports, then create the main thread
+	SysPrxParam prxParams{};
+	if (!ReadPrxParams(reader, mMemory, prg, prxParams)) return false;
 
 	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
 
@@ -134,8 +64,31 @@ Process::LoadModule(
 
 	StreamReader reader{ elf.data(), elf.size() };
 	Elf64_Program prg{};
-	if (!readElfEhdr(reader, prg.ehdr)) return false;
-	if (!loadSegments(reader, elf.size(), prg)) return false;
+	if (!ReadElfHeaders(reader, prg)) return false;
+
+	std::vector<uint32_t> mappedSegs{};
+	uint32_t segEnd{};
+	if (!loadSegments(reader, prg, mNextPrxAddr, mappedSegs, segEnd)) return false;
+	mNextPrxAddr = segEnd;
+
+	for (const Elf64_Phdr& p : prg.phdrs) {
+		if (p.type == PT_SCE_PPURELA) {
+			
+		}
+	}
+
+	reader.SetPosition(mappedSegs.front());
+
+	SceModuleInfo modInfo{};
+	modInfo.modAttr = reader.Read16Be();
+	reader.ReadBytes(modInfo.modVer, 2);
+	reader.ReadBytes(reinterpret_cast<uint8_t*>(modInfo.modName), MODULE_NAME_MAX_LEN);
+	modInfo.infoVer = reader.Read8();
+	modInfo.gpValue = reader.Read32Be();
+	modInfo.libentTop = reader.Read32Be();
+	modInfo.libentBtm = reader.Read32Be();
+	modInfo.libstubTop = reader.Read32Be();
+	modInfo.libstubBtm = reader.Read32Be();
 
 	return true;
 }
@@ -177,35 +130,48 @@ Process::loadElfProgram(
 
 bool
 Process::loadSegments(
-	StreamReader& reader,
-	uint64_t fileSize,
-	Elf64_Program& prg) {
-	prg.phdrs.resize(prg.ehdr.phnum);
+	StreamReader& reader, 
+	Elf64_Program& prg, 
+	uint32_t base, 
+	std::vector<uint32_t>& segs, 
+	uint32_t& segEnd) {
+	if (!reader.GetPtr()) return false;
+	segs.clear();
+	segEnd = base;
 
-	for (uint16_t i{ 0 }; i < prg.ehdr.phnum; ++i) {
-		Elf64_Phdr& p{ prg.phdrs[i] };
-		if (!readElfPhdr(reader, prg.ehdr, i, p)) return false;
+	for (const Elf64_Phdr& p : prg.phdrs) {
 		if (p.memsz == 0) continue;
 
 		switch (p.type) {
 		case PT_LOAD: {
-			if (p.filesz > p.memsz
-				|| p.vaddr > GuestMem::kSize || p.memsz > GuestMem::kSize - p.vaddr
-				|| p.offset > fileSize || p.filesz > fileSize - p.offset)
+			if (p.type != PT_LOAD || p.memsz == 0) continue;
+
+			const uint64_t addr{ base ? segEnd : p.vaddr };
+			const uint64_t end{ (addr + p.memsz + 0xFFFF) & ~0xFFFFull };
+
+			if (p.filesz > p.memsz || end >= GuestMem::kSize)
 				return false;
 
-			if (!mMemory.Map(static_cast<uint32_t>(p.vaddr), p.memsz, (p.flags & PF_EXEC) != 0))
+			if (!mMemory.Map(static_cast<uint32_t>(addr), p.memsz, (p.flags & PF_EXEC) != 0))
 				return false;
 
 			reader.SetPosition(p.offset);
-			reader.ReadBytes(mMemory.base + p.vaddr, p.filesz);
+			reader.ReadBytes(mMemory.base + addr, p.filesz);
+
+			segs.push_back(static_cast<uint32_t>(addr));
+			if (end > segEnd) segEnd = static_cast<uint32_t>(end);
+		} break;
+		case PT_TLS: {
+			mTlsTemplate = { static_cast<uint32_t>(p.vaddr),
+				static_cast<uint32_t>(p.filesz),
+				static_cast<uint32_t>(p.memsz) };
 		} break;
 		case PT_SCE_LICINFO_1: {
-			if (!readProcParams(reader, mMemory, p, mProcParams)) return false;
+			if (!ReadProcParams(reader, mMemory, p, mProcParams)) return false;
 		} break;
-		default: continue;
+		default: break;
 		}
 	}
 
-	return true;
+	return !segs.empty();
 }

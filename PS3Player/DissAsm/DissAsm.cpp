@@ -1,6 +1,6 @@
 #include <PS3Player/DissAsm/DissAsm.h>
 #include <PS3Player/Emu/PPU/PPU.h>
-#include <PS3Player/Emu/Process.h>
+#include <PS3Player/Emu/Module/Elf.h>
 
 #include <string>
 #include <format>

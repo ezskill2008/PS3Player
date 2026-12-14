@@ -48,6 +48,7 @@ int main() {
 	if (emu.BootIso(
 		"D:\\Games\\Minecraft - PlayStation 3 Edition (Europe).iso",
 		"D:\\Games\\Minecraft - PlayStation 3 Edition (Europe).key")) {
+		emu.mProcess->LoadModule("/dev_flash/sys/external/liblv2.prx");
 		emu.Run();
 	}
 	else printf("Failed to boot ISO!\n");
