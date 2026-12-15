@@ -260,7 +260,7 @@ const InstData& selectOpCode3F(const InstField& field) {
 }
 constexpr static primaryEntry gPrimary[64]{
 	{ { InstMnemonic::None } },																								//0x00  0
-	{ { InstMnemonic::None } },																								//0x01  1
+	{ { InstMnemonic::HLE_CALL } },																							//0x01  1
 	{ { InstMnemonic::Tdi,    { InstOperand::TO, InstOperand::RA, InstOperand::SIMM } } },									//0x02  2	tdi TO,RA,SI
 	{ { InstMnemonic::Twi,    { InstOperand::TO, InstOperand::RA, InstOperand::SIMM } } },									//0x03  3	twi TO,RA,SI
 	{ { InstMnemonic::None } },																								//0x04  4	(VMX, not in Book I)

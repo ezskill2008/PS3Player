@@ -65,6 +65,7 @@ Emulator::BootIso(
 	}
 
 	Process& proc{ SpawnProcess() };
+	proc.LoadModule("/dev_flash/sys/external/liblv2.prx");
 	if (!proc.LoadExecutable("/app_home/EBOOT.BIN")) {
 		printf("Failed to load EBOOT.BIN!\n");
 		return false;
@@ -95,8 +96,8 @@ Process&
 Emulator::SpawnProcess() {
 	DestroyProcess();
 	mProcess = std::make_unique<Process>(*this);
-	if (!mProcess->mMemory.Init()) {
-		printf("Failed to initialize process memory!\n");
+	if (!mProcess->Init()) {
+		printf("Failed to initialize process!\n");
 	}
 
 	return *mProcess.get();

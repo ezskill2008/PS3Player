@@ -10,11 +10,14 @@
 class Process {
 public:
 	constexpr static uint32_t kStackBase{ 0xD0000000 };
+	constexpr static uint32_t kPrxBase{ 0x10000000 };
 
 	explicit Process(Emulator& emu) : mEmu(emu) {}
 	~Process() {
 		mMemory.Release();
 	}
+
+	bool Init();
 
 	bool LoadExecutable(const char* guestPath);        // SELF/ELF -> map segments, make main thread
 	bool LoadModule(const char* guestPath);            // PRX: returns after relocation + import resolve
@@ -22,9 +25,9 @@ public:
 	Emulator&		mEmu;
 	GuestMem		mMemory{};
 	SysProcessParam	mProcParams{};
-    TlsTemplate     mTlsTemplate{};
-	uint32_t		mNextPrxAddr{ 0x10000000 };
+	uint32_t		mNextPrxAddr{ kPrxBase };
 	PPU				mPPU{};
+	ModuleList		mModules{ mMemory };
 	//List of threads
 
 private:
@@ -36,4 +39,8 @@ private:
 		uint32_t base, 
 		std::vector<uint32_t>& segs, 
 		uint32_t& segEnd);
+
+	bool applyPrxRelocs(StreamReader& reader,
+			const Elf64_Phdr& phdr,
+			const std::vector<uint32_t>& segs);
 };

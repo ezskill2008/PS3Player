@@ -62,8 +62,8 @@ ReadElfPhdr(
 
 bool
 ReadElfPhdrs(
-	StreamReader& reader, 
-	const Elf64_Ehdr& ehdr, 
+	StreamReader& reader,
+	const Elf64_Ehdr& ehdr,
 	std::vector<Elf64_Phdr>& hdrs) {
 	hdrs.resize(ehdr.phnum);
 
@@ -75,7 +75,7 @@ ReadElfPhdrs(
 
 bool
 ReadElfHeaders(
-	StreamReader& reader, 
+	StreamReader& reader,
 	Elf64_Program& prg) {
 	if (!ReadElfEhdr(reader, prg.ehdr)) return false;
 	if (!ReadElfPhdrs(reader, prg.ehdr, prg.phdrs)) return false;
@@ -95,11 +95,9 @@ ReadOpd(const GuestMem& mem, uint32_t addr, Elf64_Opd& opd) {
 
 bool
 ReadProcParams(StreamReader& reader,
-	const GuestMem& guestMem,
 	const Elf64_Phdr& phdr,
 	SysProcessParam& params) {
 	if (!(reader.GetPtr() && phdr.type == PT_SCE_LICINFO_1)) return false;
-	if (!guestMem.IsMapped(static_cast<uint32_t>(phdr.vaddr), 0x20)) return false;
 
 	reader.SetPosition(phdr.offset);
 
@@ -113,12 +111,11 @@ ReadProcParams(StreamReader& reader,
 	params.ppcSeg = reader.Read32Be();
 	params.crashDumpParamAddr = reader.Read32Be();
 
-	return true;
+	return params.magic == PROCPARAMS_MAGIC;
 }
 
 bool
 ReadPrxParams(StreamReader& reader,
-	const GuestMem& guestMem,
 	const Elf64_Program& prg,
 	SysPrxParam& params) {
 	Elf64_Phdr phdr{};
@@ -127,7 +124,6 @@ ReadPrxParams(StreamReader& reader,
 			phdr = p;
 
 	if (!(reader.GetPtr() && phdr.type == PT_SCE_LICINFO_2)) return false;
-	if (!guestMem.IsMapped(static_cast<uint32_t>(phdr.vaddr), 0x20)) return false;
 
 	reader.SetPosition(phdr.offset);
 
@@ -146,21 +142,20 @@ ReadPrxParams(StreamReader& reader,
 
 bool
 ReadPrxModuleInfo(
-	StreamReader& reader, 
-	const GuestMem& guestMem, 
-	const Elf64_Program& prg, 
+	uint32_t infoAddr,
+	const GuestMem& guestMem,
 	PrxModuleInfo& info) {
-	Elf64_Phdr phdr{};
-	for (const auto& p : prg.phdrs)
-		if (p.type == PT_LOAD) {
-			phdr = p;
-			break;
-		}
+	constexpr uint32_t kModuleInfoSize{ 0x34 };
 
-	if (!(reader.GetPtr() && phdr.type == PT_LOAD)) return false;
-	if (!guestMem.IsMapped(static_cast<uint32_t>(phdr.vaddr), 0x20)) return false;
-
-	reader.SetPosition(phdr.offset);
+	if (!guestMem.IsMapped(infoAddr, kModuleInfoSize)) return false;
+	info.attributes = guestMem.Read16(infoAddr + 0x00);
+	memcpy(info.version, guestMem.base + infoAddr + 0x02, 2);
+	memcpy(info.name, guestMem.base + infoAddr + 0x04, MODULE_NAME_MAX_LEN);
+	info.toc = guestMem.Read32(infoAddr + 0x20);
+	info.exportsStart = guestMem.Read32(infoAddr + 0x24);
+	info.exportsEnd = guestMem.Read32(infoAddr + 0x28);
+	info.importsStart = guestMem.Read32(infoAddr + 0x2C);
+	info.importsEnd = guestMem.Read32(infoAddr + 0x30);
 
 	return true;
 }

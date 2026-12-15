@@ -367,6 +367,9 @@ enum class InstMnemonic {
 	Mtfsf,
 	Mtfsb0,
 	Mtfsb1,
+
+	HLE_CALL,
+	Count,
 };
 
 enum class InstOperand : uint8_t {

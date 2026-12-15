@@ -2,6 +2,8 @@
 #include <libPs3Core/Include/IO/StreamReader.h>
 
 #include <vector>
+#include <span>
+#include <string>
 
 #define EM_PPC64            21
 
@@ -60,6 +62,8 @@
 
 #define PROCPARAMS_MAGIC        0x13BCC5F6
 #define PRXPARAMS_MAGIC         0x1B434CEC
+
+#define MODULE_NAME_MAX_LEN 27
 
 struct Elf64_Ehdr {
     uint8_t         ident[16];
@@ -137,31 +141,7 @@ struct PrxModuleInfo {
     uint32_t                importsEnd;
 };
 
-struct PrxLibEntry {
-    uint8_t                 size;              // 0x00  usually 0x1C for exports, 0x2C for imports
-    uint8_t                 unk0;
-    uint16_t                version;
-    uint16_t                attributes;
-    uint16_t                numFunc;
-    uint16_t                numVar;
-    uint16_t                numTlsVar;
-    uint8_t                 hashInfo[4];
-    uint32_t                name;              // 0x10  -> C string, 0 for the special exports
-    uint32_t                nids;              // 0x14  -> uint32_t[]
-    uint32_t                addrs;             // 0x18  -> uint32_t[]
-    uint32_t                vnids;             // 0x1C  imports only
-    uint32_t                vstubs;            // 0x20  imports only
-    uint32_t                unk4, unk5;
-};
-
-struct TlsTemplate {
-    uint32_t                vaddr{ 0 };
-    uint32_t                filesz{ 0 };
-    uint32_t                memsz{ 0 };
-};
-
 struct GuestMem;
-
 
 bool ReadElfEhdr(
     StreamReader& reader,
@@ -189,16 +169,14 @@ bool ReadOpd(
 
 bool ReadProcParams(
     StreamReader& reader,
-    const GuestMem& guestMem,
     const Elf64_Phdr& phdr,
     SysProcessParam& params);
 
 bool ReadPrxParams(StreamReader& reader,
-    const GuestMem& guestMem,
     const Elf64_Program& prg,
     SysPrxParam& params);
 
-bool ReadPrxModuleInfo(StreamReader& reader,
+bool ReadPrxModuleInfo(
+    uint32_t infoAddr,
     const GuestMem& guestMem,
-    const Elf64_Program& prg,
     PrxModuleInfo& info);

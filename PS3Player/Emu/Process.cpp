@@ -1,19 +1,10 @@
 #include <PS3Player/Emu/Process.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
 
-#define MODULE_NAME_MAX_LEN 27
-
-typedef struct SceModuleInfo {
-	uint16_t	modAttr;
-	uint8_t		modVer[2];
-	char		modName[MODULE_NAME_MAX_LEN];
-	uint8_t		infoVer;
-	uint32_t	gpValue;
-	uint32_t	libentTop;
-	uint32_t	libentBtm;
-	uint32_t	libstubTop;
-	uint32_t	libstubBtm;
-} SceModuleInfo;
+bool
+Process::Init() {
+	return mMemory.Init() && mModules.Init();
+}
 
 bool
 Process::LoadExecutable(
@@ -37,9 +28,19 @@ Process::LoadExecutable(
 	// declare readOpd in Elf.h
 	if (!ReadOpd(mMemory, static_cast<uint32_t>(prg.ehdr.entry), prg.opd)) return false;
 
-	// next: resolve imports, then create the main thread
 	SysPrxParam prxParams{};
-	if (!ReadPrxParams(reader, mMemory, prg, prxParams)) return false;
+	if (!ReadPrxParams(reader, prg, prxParams)) return false;
+
+	Module module{};
+	module.name = "EBOOT.BIN";
+	module.base = 0;
+	module.toc = prg.opd.toc;
+
+	const LibTables tables{ prxParams.libEntStart, prxParams.libEntEnd,
+		prxParams.libStubStart, prxParams.libStubEnd };
+
+	if (!mModules.Add(std::move(module), tables)) return false;
+	if (!mModules.BindRemaining()) return false;
 
 	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
 
@@ -71,26 +72,25 @@ Process::LoadModule(
 	if (!loadSegments(reader, prg, mNextPrxAddr, mappedSegs, segEnd)) return false;
 	mNextPrxAddr = segEnd;
 
-	for (const Elf64_Phdr& p : prg.phdrs) {
-		if (p.type == PT_SCE_PPURELA) {
-			
-		}
-	}
+	for (const Elf64_Phdr& p : prg.phdrs)
+		if (p.type == PT_SCE_PPURELA)
+			if (!applyPrxRelocs(reader, p, mappedSegs)) return false;
 
-	reader.SetPosition(mappedSegs.front());
+	const Elf64_Phdr& text{ prg.phdrs[0] };
+	const uint32_t infoAddr{ mappedSegs[0] + static_cast<uint32_t>(text.paddr - text.offset) };
 
-	SceModuleInfo modInfo{};
-	modInfo.modAttr = reader.Read16Be();
-	reader.ReadBytes(modInfo.modVer, 2);
-	reader.ReadBytes(reinterpret_cast<uint8_t*>(modInfo.modName), MODULE_NAME_MAX_LEN);
-	modInfo.infoVer = reader.Read8();
-	modInfo.gpValue = reader.Read32Be();
-	modInfo.libentTop = reader.Read32Be();
-	modInfo.libentBtm = reader.Read32Be();
-	modInfo.libstubTop = reader.Read32Be();
-	modInfo.libstubBtm = reader.Read32Be();
+	PrxModuleInfo prxInfo{};
+	if (!ReadPrxModuleInfo(infoAddr, mMemory, prxInfo)) return false;
 
-	return true;
+	Module m{};
+	m.name = std::string{ prxInfo.name, MODULE_NAME_MAX_LEN };
+	m.base = mappedSegs[0];
+	m.toc = prxInfo.toc;
+	
+	const LibTables tables{ prxInfo.exportsStart, prxInfo.exportsEnd,
+		prxInfo.importsStart, prxInfo.importsEnd };
+
+	return mModules.Add(std::move(m), tables);
 }
 
 bool
@@ -144,11 +144,12 @@ Process::loadSegments(
 
 		switch (p.type) {
 		case PT_LOAD: {
-			if (p.type != PT_LOAD || p.memsz == 0) continue;
-
 			const uint64_t addr{ base ? segEnd : p.vaddr };
 			const uint64_t end{ (addr + p.memsz + 0xFFFF) & ~0xFFFFull };
 
+			segs.push_back(static_cast<uint32_t>(addr));
+
+			if (p.type != PT_LOAD || p.memsz == 0) continue;
 			if (p.filesz > p.memsz || end >= GuestMem::kSize)
 				return false;
 
@@ -158,20 +159,56 @@ Process::loadSegments(
 			reader.SetPosition(p.offset);
 			reader.ReadBytes(mMemory.base + addr, p.filesz);
 
-			segs.push_back(static_cast<uint32_t>(addr));
 			if (end > segEnd) segEnd = static_cast<uint32_t>(end);
 		} break;
-		case PT_TLS: {
-			mTlsTemplate = { static_cast<uint32_t>(p.vaddr),
-				static_cast<uint32_t>(p.filesz),
-				static_cast<uint32_t>(p.memsz) };
-		} break;
 		case PT_SCE_LICINFO_1: {
-			if (!ReadProcParams(reader, mMemory, p, mProcParams)) return false;
+			if (!ReadProcParams(reader, p, mProcParams)) return false;
 		} break;
 		default: break;
 		}
 	}
 
 	return !segs.empty();
+}
+
+bool
+Process::applyPrxRelocs(StreamReader& reader,
+	const Elf64_Phdr& phdr, 
+	const std::vector<uint32_t>& segs) {
+	reader.SetPosition(phdr.offset);
+
+	for (uint64_t i{ 0 }; i < phdr.filesz / 24; ++i) {
+		const uint64_t offset{ reader.Read64Be() };
+		reader.Read16Be(); // unused
+		const uint8_t valueSeg{ reader.Read8() };
+		const uint8_t addrSeg{ reader.Read8() };
+		const uint32_t type{ reader.Read32Be() };
+		const uint64_t addend{ reader.Read64Be() };
+
+		if (addrSeg >= segs.size()) return false;
+		if (valueSeg != 0xFF && valueSeg >= segs.size()) return false;
+
+		const uint32_t at{ segs[addrSeg] + static_cast<uint32_t>(offset) };
+		const uint32_t base{ valueSeg == 0xFF ? 0u : segs[valueSeg] };
+		const uint32_t v{ base + static_cast<uint32_t>(addend) };
+
+		switch (type) {
+		case 1:  mMemory.Write32(at, v); break;                                 // ADDR32
+		case 4:  mMemory.Write16(at, static_cast<uint16_t>(v)); break;          // LO
+		case 5:  mMemory.Write16(at, static_cast<uint16_t>(v >> 16)); break;    // HI
+		case 6:  mMemory.Write16(at, static_cast<uint16_t>((v + 0x8000) >> 16)); break; // HA
+		case 10: mMemory.Write32(at, (mMemory.Read32(at) & 0xFC000003) | ((v - at) & 0x03FFFFFC)); break; // REL24
+		case 11: mMemory.Write32(at, (mMemory.Read32(at) & 0xFFFF0003) | ((v - at) & 0x0000FFFC)); break; // REL14
+		case 38: mMemory.Write64(at, v); break;                                 // ADDR64
+		case 44: mMemory.Write64(at, static_cast<uint64_t>(static_cast<int64_t>(
+			static_cast<int32_t>(v - at)))); break;								// REL64
+		case 57: mMemory.Write16(at, static_cast<uint16_t>(
+			(mMemory.Read16(at) & 3) | (v & 0xFFFC))); break;                   // LO_DS
+		default:
+			printf("Unknown relocation type %u\n", type);
+			return false;
+		}
+	}
+
+	return true;
 }

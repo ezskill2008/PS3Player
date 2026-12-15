@@ -1,5 +1,6 @@
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/PPU/PPUFetch.h>
+#include <PS3Player/LV2/Kernel/Syscall.h>
 #include <PS3Player/DissAsm/DissAsm.h>
 
 #include <tuple>
@@ -64,6 +65,20 @@ setCRFixedPoint(PPU& ppu, int64_t value, bool SO) {
 	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
 	if (SO) bits |= CR_SO;
 	setCRField(ppu, 0, bits);
+}
+
+inline void
+setCRFixedPoint(PPU& ppu, uint32_t field, int64_t value, bool SO) {
+	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
+	if (SO) bits |= CR_SO;
+	setCRField(ppu, field, bits);
+}
+
+inline void
+setCRUnsigned(PPU& ppu, uint32_t field, uint64_t a, uint64_t b, bool SO) {
+	uint8_t bits{ a < b ? CR_LT : a > b ? CR_GT : CR_EQ };
+	if (SO) bits |= CR_SO;
+	setCRField(ppu, field, bits);
 }
 
 inline void
@@ -156,6 +171,14 @@ bcctr(PPU& ppu) {
 		ppu.reg.pc = target;
 	}
 }
+
+void
+sc(PPU& ppu) {
+	DEFINE_OPS(lev);
+	
+	Syscall(ppu);
+}
+
 #pragma endregion
 }
 
@@ -751,6 +774,59 @@ subf(PPU& ppu) {
 }
 
 #pragma endregion
+#pragma region fixed point compare
+void
+cmpi(PPU& ppu) {
+	DEFINE_OPS(crfd, l, ra, simm);
+	auto& gpr{ ppu.reg.gpr };
+
+	const int64_t a{ l ? static_cast<int64_t>(gpr[ra])
+		: static_cast<int32_t>(gpr[ra]) };
+	const int64_t b{ static_cast<int16_t>(simm) };
+
+	cr::setCRFixedPoint(ppu, static_cast<uint32_t>(crfd), a < b ? -1 : a > b ? 1 : 0,
+		(ppu.reg.xer & XER_SO) != 0);
+}
+
+void
+cmp(PPU& ppu) {
+	DEFINE_OPS(crfd, l, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const int64_t a{ l ? static_cast<int64_t>(gpr[ra])
+		: static_cast<int32_t>(gpr[ra]) };
+	const int64_t b{ l ? static_cast<int64_t>(gpr[rb])
+		: static_cast<int32_t>(gpr[rb]) };
+
+	cr::setCRFixedPoint(ppu, static_cast<uint32_t>(crfd), a < b ? -1 : a > b ? 1 : 0,
+		(ppu.reg.xer & XER_SO) != 0);
+}
+
+void
+cmpli(PPU& ppu) {
+	DEFINE_OPS(crfd, l, ra, uimm);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint64_t a{ l ? gpr[ra] : static_cast<uint32_t>(gpr[ra]) };
+	const uint64_t b{ static_cast<uint16_t>(uimm) };
+
+	cr::setCRUnsigned(ppu, static_cast<uint32_t>(crfd), a, b,
+		(ppu.reg.xer & XER_SO) != 0);
+}
+
+void
+cmpl(PPU& ppu) {
+	DEFINE_OPS(crfd, l, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint64_t a{ l ? gpr[ra] : static_cast<uint32_t>(gpr[ra]) };
+	const uint64_t b{ l ? gpr[rb] : static_cast<uint32_t>(gpr[rb]) };
+
+	cr::setCRUnsigned(ppu, static_cast<uint32_t>(crfd), a, b,
+		(ppu.reg.xer & XER_SO) != 0);
+}
+
+#pragma endregion
 #pragma region fixed point logical
 void
 andi(PPU& ppu) {
@@ -1144,20 +1220,20 @@ mfcr(PPU& ppu) {
 #pragma endregion
 }
 
-constexpr static instructionOp insts[198]{
+constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]{
 	nullptr,	//0
 	nullptr,	//1
 	nullptr,	//2
 	nullptr,	//3
 	nullptr,	//4
-	nullptr,	//5
-	nullptr,	//6
+	fixedp::cmpli,	//5
+	fixedp::cmpi,	//6
 	fixedp::addic,	//7
 	fixedp::addicd,	//8
 	fixedp::addi,	//9
 	fixedp::addis,	//10
-	branch::bc,	//11
-	nullptr,	//12
+	branch::bc,		//11
+	branch::sc,		//12
 	branch::b,		//13
 	fixedp::rlwimi,	//14
 	fixedp::rlwinm,	//15
@@ -1214,8 +1290,8 @@ constexpr static instructionOp insts[198]{
 	fixedp::rldimi,	//66
 	fixedp::rldcl,	//67
 	fixedp::rldcr,	//68
-	nullptr,	//69
-	nullptr,	//70
+	fixedp::cmp,	//69
+	fixedp::cmpl,	//70
 	nullptr,	//71
 	nullptr,	//72
 	fixedp::lbzx,	//73
@@ -1343,9 +1419,10 @@ constexpr static instructionOp insts[198]{
 	nullptr,	//195
 	nullptr,	//196
 	nullptr,	//197
+	nullptr,	//198
 };
 
-static_assert(static_cast<size_t>(InstMnemonic::Mtfsb1) + 1 == _countof(insts));
+static_assert(static_cast<size_t>(InstMnemonic::Count) == _countof(insts));
 
 bool
 PPUCycle(
@@ -1353,12 +1430,18 @@ PPUCycle(
 	ppu.cia = ppu.reg.pc;
 	ppu.inst = ppu.guestMem->Read32(ppu.cia);
 
+	const bool isHleCall{ ppu.inst.opcd == 1 };
+	const uint32_t hleIndex{ ppu.inst.raw & 0x03FFFFFF };
+
 #if 1
 	PrintInstruction(ppu.inst.raw, ppu.cia);
 #endif
 
 	ppu.reg.pc = ppu.cia + 4;
 
+	if (isHleCall) {
+		//return HLECall(ppu, hleIndex);
+	}
 
 	if (!DecodeInstruction(ppu.inst, ppu.instData)) {
 		printf("Failed to decode instruction!\n");

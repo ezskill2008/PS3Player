@@ -241,6 +241,7 @@ constexpr static const char* gMnemonicStrs[]{
 	"mtfsf",
 	"mtfsb0",
 	"mtfsb1",
+	"HLE_CALL",
 };
 
 static std::string

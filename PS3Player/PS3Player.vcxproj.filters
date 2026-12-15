@@ -51,6 +51,12 @@
     <ClCompile Include="Emu\Module\Elf.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Kernel\Syscall.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Kernel\SysSync.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Core\GuestMem.h">
@@ -66,9 +72,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\PPU\PPUFetch.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="Emu\HLE\HLERegistry.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Emu.h">
@@ -90,6 +93,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Module\Elf.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\Module\StubAllocator.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\Syscall.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\SysSync.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
