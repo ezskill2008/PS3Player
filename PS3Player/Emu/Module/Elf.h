@@ -22,7 +22,7 @@
 #define ET_SCE_EERELEXEC	0xFF90		/* SCE EE Relocatable Executable */
 #define ET_SCE_EERELEXEC2	0xFF91		/* SCE EE Relocatable Executable Version 2 */
 #define ET_SCE_PSPRELEXEC	0xFFA0		/* SCE PSP Relocatable Executable */
-#define ET_SCE_PPURELEXEC	0xFFA4		/* SCE PPU Relocatable Executable */
+#define ET_SCE_PPURELEXEC	0xFFA4		/* SCE PPUThread Relocatable Executable */
 #define ET_SCE_ARMRELEXEC	0xFFA5		/* ?SCE ARM Relocatable Executable (PS Vita System Software earlier or equal 0.931.010) */
 #define ET_SCE_PSPOVERLAY	0xFFA8		/* ? */
 

@@ -101,7 +101,7 @@ ModuleList::BindRemaining() {
 bool
 ModuleList::CallHle(
 	uint32_t index,
-	PPU& ppu) const {
+	PPUThread& ppu) const {
 	if (index >= mStubs.size())
 		return false;
 

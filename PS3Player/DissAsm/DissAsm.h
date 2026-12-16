@@ -3,7 +3,7 @@
 
 #define LC_INSTRUCTION_LENGTH 64
 
-struct PPU;
+struct PPUThread;
 struct Elf64_Program;
 struct GuestMem;
 
@@ -23,4 +23,4 @@ bool OutputDissassemblyToStdOut(
 	const DissassemblyOptions& options = {});
 
 void PPUDump(
-	const PPU& ppu);
+	const PPUThread& ppu);

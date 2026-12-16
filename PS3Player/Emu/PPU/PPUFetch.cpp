@@ -6,7 +6,7 @@ sext(int64_t v) {
 }
 
 void
-fetchOperand(PPU& ppu, uint32_t index) {
+fetchOperand(PPUThread& ppu, uint32_t index) {
 	if (index >= 5) return;
 
 	const InstOperand op{ ppu.instData.operands[index] };
@@ -75,7 +75,7 @@ fetchOperand(PPU& ppu, uint32_t index) {
 }
 
 void
-PPUFetchOperands(PPU& ppu) {
+PPUFetchOperands(PPUThread& ppu) {
 	for (uint32_t i{ 0 }; i < 5 && ppu.instData.operands[i] != InstOperand::None; ++i)
 		fetchOperand(ppu, i);
 }

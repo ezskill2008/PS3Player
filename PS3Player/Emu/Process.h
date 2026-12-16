@@ -26,7 +26,7 @@ public:
 	GuestMem		mMemory{};
 	SysProcessParam	mProcParams{};
 	uint32_t		mNextPrxAddr{ kPrxBase };
-	PPU				mPPU{};
+	PPUThread		mPPU{};
 	ModuleList		mModules{ mMemory };
 	//List of threads
 

@@ -5,7 +5,7 @@ class StubAllocator {
 public:
     bool Initialize(
             GuestMem& mem,
-            uint32_t base,
+        uint32_t base,
             uint32_t size) {
         if (!size || !mem.IsMapped(base, size))
             return false;
@@ -39,8 +39,8 @@ public:
     }
 
 private:
-    GuestMem* mMem{ nullptr };
-    uint32_t mBase{ 0 };
-    uint32_t mSize{ 0 };
-    uint32_t mOffset{ 0 };
+    GuestMem*   mMem{ nullptr };
+    uint32_t    mBase{ 0 };
+    uint32_t    mSize{ 0 };
+    uint32_t    mOffset{ 0 };
 };

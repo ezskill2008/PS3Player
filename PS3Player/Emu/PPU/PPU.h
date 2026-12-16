@@ -20,14 +20,16 @@ struct PPURegisters {
 	inline void SetFprDouble(int i, double v) { fpr[i] = std::bit_cast<uint64_t>(v); }
 };
 
-struct PPU {
+typedef struct PPUThread {
 	PPURegisters	reg{};
 	InstField		inst{};
 	InstData		instData{};
 	GuestMem*		guestMem{};
 	uint64_t		operands[5]{};
 	uint32_t		cia{ 0 };
-};
+	uint32_t		threadId{};
+	uint32_t		threadPriority{};
+} PPUThread;
 
 bool PPUCycle(
-	PPU& ppu);
+	PPUThread& ppu);

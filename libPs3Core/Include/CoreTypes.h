@@ -20,9 +20,26 @@
 
 #define NOTHROW (std::nothrow)
 
+#define TODO(message)       // TODO: message
+#define PARTIAL(message)    // PARTIAL: message
+#define STUB(message)       // STUB: message
+#define FIXME(message)      // FIXME: message
+#define UNTESTED(message)   // UNTESTED: message
+
 struct SPEState {
 	__m128		ugp[32]{};
 	uint64_t	pc{};
+};
+
+template<typename T>
+struct ptr_t {
+	uint32_t	guestAddr{};
+
+	constexpr ptr_t(uint64_t value) : guestAddr(static_cast<uint32_t>(value)) {}
+	constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
+
+	using ptrType = T;
+	constexpr static size_t ptrSize{ sizeof(T) };
 };
 
 using CellErr = uint32_t;

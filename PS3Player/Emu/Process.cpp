@@ -22,7 +22,7 @@ Process::LoadExecutable(
 	uint32_t segEnd{};
 	if (!loadSegments(reader, prg, 0, mappedSegs, segEnd)) return false;
 
-	if(!(mappedSegs.size() && segEnd > 0)) return false;
+	if (!(mappedSegs.size() && segEnd > 0)) return false;
 	if (prg.ehdr.type != ET_EXEC) return false;
 
 	// declare readOpd in Elf.h
@@ -47,6 +47,7 @@ Process::LoadExecutable(
 	if (!mMemory.Map(kStackBase, mProcParams.primaryStackSize, false))
 		return false;
 
+	mPPU.threadPriority = mProcParams.primaryPrio;
 	mPPU.reg.pc = prg.opd.entryPc;
 	mPPU.reg.gpr[1] = (kStackBase + mProcParams.primaryStackSize - 0x200) & ~0xFull;
 	mPPU.reg.gpr[2] = prg.opd.toc;
@@ -86,11 +87,12 @@ Process::LoadModule(
 	m.name = std::string{ prxInfo.name, MODULE_NAME_MAX_LEN };
 	m.base = mappedSegs[0];
 	m.toc = prxInfo.toc;
-	
+
 	const LibTables tables{ prxInfo.exportsStart, prxInfo.exportsEnd,
 		prxInfo.importsStart, prxInfo.importsEnd };
 
-	return mModules.Add(std::move(m), tables);
+	if (!mModules.Add(std::move(m), tables)) return false;
+	return mModules.BindRemaining();
 }
 
 bool
@@ -130,10 +132,10 @@ Process::loadElfProgram(
 
 bool
 Process::loadSegments(
-	StreamReader& reader, 
-	Elf64_Program& prg, 
-	uint32_t base, 
-	std::vector<uint32_t>& segs, 
+	StreamReader& reader,
+	Elf64_Program& prg,
+	uint32_t base,
+	std::vector<uint32_t>& segs,
 	uint32_t& segEnd) {
 	if (!reader.GetPtr()) return false;
 	segs.clear();
@@ -173,7 +175,7 @@ Process::loadSegments(
 
 bool
 Process::applyPrxRelocs(StreamReader& reader,
-	const Elf64_Phdr& phdr, 
+	const Elf64_Phdr& phdr,
 	const std::vector<uint32_t>& segs) {
 	reader.SetPosition(phdr.offset);
 

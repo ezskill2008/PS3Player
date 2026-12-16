@@ -35,7 +35,7 @@ constexpr auto ops_val(const Arr& a) {
 #define CR_EQ static_cast<uint8_t>(0b0010)
 #define CR_SO static_cast<uint8_t>(0b0001)
 
-typedef void(*instructionOp)(PPU& ppu);
+typedef void(*instructionOp)(PPUThread& ppu);
 
 namespace rot {
 inline uint64_t
@@ -54,35 +54,35 @@ mask64(uint64_t mb, uint64_t me) {
 
 namespace cr {
 inline void
-setCRField(PPU& ppu, uint32_t field, uint8_t bits) {
+setCRField(PPUThread& ppu, uint32_t field, uint8_t bits) {
 	const uint32_t shift{ (7 - field) * 4 };
 	ppu.reg.cr = (ppu.reg.cr & ~(0xFu << shift))
 		| (static_cast<uint32_t>(bits & 0xF) << shift);
 }
 
 inline void
-setCRFixedPoint(PPU& ppu, int64_t value, bool SO) {
+setCRFixedPoint(PPUThread& ppu, int64_t value, bool SO) {
 	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
 	if (SO) bits |= CR_SO;
 	setCRField(ppu, 0, bits);
 }
 
 inline void
-setCRFixedPoint(PPU& ppu, uint32_t field, int64_t value, bool SO) {
+setCRFixedPoint(PPUThread& ppu, uint32_t field, int64_t value, bool SO) {
 	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
 	if (SO) bits |= CR_SO;
 	setCRField(ppu, field, bits);
 }
 
 inline void
-setCRUnsigned(PPU& ppu, uint32_t field, uint64_t a, uint64_t b, bool SO) {
+setCRUnsigned(PPUThread& ppu, uint32_t field, uint64_t a, uint64_t b, bool SO) {
 	uint8_t bits{ a < b ? CR_LT : a > b ? CR_GT : CR_EQ };
 	if (SO) bits |= CR_SO;
 	setCRField(ppu, field, bits);
 }
 
 inline void
-updateRc(PPU& ppu, uint64_t r) {
+updateRc(PPUThread& ppu, uint64_t r) {
 	if (ppu.inst.rc) {
 		cr::setCRFixedPoint(ppu, static_cast<int64_t>(r), (ppu.reg.xer & XER_SO) != 0);
 	}
@@ -92,7 +92,7 @@ updateRc(PPU& ppu, uint64_t r) {
 namespace branch {
 #pragma region branch
 void
-b(PPU& ppu) {
+b(PPUThread& ppu) {
 	if (ppu.inst.lk) {
 		ppu.reg.lr = ppu.cia + 4;
 	}
@@ -101,7 +101,7 @@ b(PPU& ppu) {
 }
 
 void
-bc(PPU& ppu) {
+bc(PPUThread& ppu) {
 	DEFINE_OPS(bo, bi);
 
 	const bool noCtr{ (bo & 0x04) != 0 };    // BO_2: don't decrement CTR
@@ -127,7 +127,7 @@ bc(PPU& ppu) {
 }
 
 void
-bclr(PPU& ppu) {
+bclr(PPUThread& ppu) {
 	DEFINE_OPS(bo, bi);
 
 	const bool noCtr{ (bo & 0x04) != 0 };
@@ -154,7 +154,7 @@ bclr(PPU& ppu) {
 }
 
 void
-bcctr(PPU& ppu) {
+bcctr(PPUThread& ppu) {
 	DEFINE_OPS(bo, bi);
 
 	const bool noCond{ (bo & 0x10) != 0 };   // BO_0: ignore the CR bit
@@ -173,10 +173,13 @@ bcctr(PPU& ppu) {
 }
 
 void
-sc(PPU& ppu) {
+sc(PPUThread& ppu) {
 	DEFINE_OPS(lev);
 	
 	Syscall(ppu);
+	if (ppu.reg.gpr[3] == CELL_ENOSYS) {
+		printf("Syscall ENOSYS!\n");
+	}
 }
 
 #pragma endregion
@@ -185,7 +188,7 @@ sc(PPU& ppu) {
 namespace fixedp {
 #pragma region fixed point load
 void
-lbz(PPU& ppu) {
+lbz(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -195,7 +198,7 @@ lbz(PPU& ppu) {
 }
 
 void
-lbzu(PPU& ppu) {
+lbzu(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -206,7 +209,7 @@ lbzu(PPU& ppu) {
 }
 
 void
-lbzx(PPU& ppu) {
+lbzx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -216,7 +219,7 @@ lbzx(PPU& ppu) {
 }
 
 void
-lbzux(PPU& ppu) {
+lbzux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -227,7 +230,7 @@ lbzux(PPU& ppu) {
 }
 
 void
-lhz(PPU& ppu) {
+lhz(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -237,7 +240,7 @@ lhz(PPU& ppu) {
 }
 
 void
-lhzu(PPU& ppu) {
+lhzu(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -248,7 +251,7 @@ lhzu(PPU& ppu) {
 }
 
 void
-lhzx(PPU& ppu) {
+lhzx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -258,7 +261,7 @@ lhzx(PPU& ppu) {
 }
 
 void
-lhzux(PPU& ppu) {
+lhzux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -269,7 +272,7 @@ lhzux(PPU& ppu) {
 }
 
 void
-lha(PPU& ppu) {
+lha(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -281,7 +284,7 @@ lha(PPU& ppu) {
 }
 
 void
-lhau(PPU& ppu) {
+lhau(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -294,7 +297,7 @@ lhau(PPU& ppu) {
 }
 
 void
-lhax(PPU& ppu) {
+lhax(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -306,7 +309,7 @@ lhax(PPU& ppu) {
 }
 
 void
-lhaux(PPU& ppu) {
+lhaux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -319,7 +322,7 @@ lhaux(PPU& ppu) {
 }
 
 void
-lwz(PPU& ppu) {
+lwz(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -329,7 +332,7 @@ lwz(PPU& ppu) {
 }
 
 void
-lwzu(PPU& ppu) {
+lwzu(PPUThread& ppu) {
 	DEFINE_OPS(rd, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -340,7 +343,7 @@ lwzu(PPU& ppu) {
 }
 
 void
-lwzx(PPU& ppu) {
+lwzx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -350,7 +353,7 @@ lwzx(PPU& ppu) {
 }
 
 void
-lwzux(PPU& ppu) {
+lwzux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -361,7 +364,7 @@ lwzux(PPU& ppu) {
 }
 
 void
-lwa(PPU& ppu) {
+lwa(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, ds);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -373,7 +376,7 @@ lwa(PPU& ppu) {
 }
 
 void
-lwax(PPU& ppu) {
+lwax(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -385,7 +388,7 @@ lwax(PPU& ppu) {
 }
 
 void
-lwaux(PPU& ppu) {
+lwaux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -398,7 +401,7 @@ lwaux(PPU& ppu) {
 }
 
 void
-ld(PPU& ppu) {
+ld(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, ds);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -408,7 +411,7 @@ ld(PPU& ppu) {
 }
 
 void
-ldu(PPU& ppu) {
+ldu(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, ds);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -419,7 +422,7 @@ ldu(PPU& ppu) {
 }
 
 void
-ldx(PPU& ppu) {
+ldx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -429,7 +432,7 @@ ldx(PPU& ppu) {
 }
 
 void
-ldux(PPU& ppu) {
+ldux(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -442,7 +445,7 @@ ldux(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point store
 void
-stb(PPU& ppu) {
+stb(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -452,7 +455,7 @@ stb(PPU& ppu) {
 }
 
 void
-stbu(PPU& ppu) {
+stbu(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -463,7 +466,7 @@ stbu(PPU& ppu) {
 }
 
 void
-stbx(PPU& ppu) {
+stbx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -473,7 +476,7 @@ stbx(PPU& ppu) {
 }
 
 void
-stbux(PPU& ppu) {
+stbux(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -484,7 +487,7 @@ stbux(PPU& ppu) {
 }
 
 void
-sth(PPU& ppu) {
+sth(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -494,7 +497,7 @@ sth(PPU& ppu) {
 }
 
 void
-sthu(PPU& ppu) {
+sthu(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -505,7 +508,7 @@ sthu(PPU& ppu) {
 }
 
 void
-sthx(PPU& ppu) {
+sthx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -515,7 +518,7 @@ sthx(PPU& ppu) {
 }
 
 void
-sthux(PPU& ppu) {
+sthux(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -526,7 +529,7 @@ sthux(PPU& ppu) {
 }
 
 void
-stw(PPU& ppu) {
+stw(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -536,7 +539,7 @@ stw(PPU& ppu) {
 }
 
 void
-stwu(PPU& ppu) {
+stwu(PPUThread& ppu) {
 	DEFINE_OPS(rs, d, ra);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -547,7 +550,7 @@ stwu(PPU& ppu) {
 }
 
 void
-stwx(PPU& ppu) {
+stwx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -557,7 +560,7 @@ stwx(PPU& ppu) {
 }
 
 void
-stwux(PPU& ppu) {
+stwux(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -568,7 +571,7 @@ stwux(PPU& ppu) {
 }
 
 void
-std(PPU& ppu) {
+std(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, ds);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -578,7 +581,7 @@ std(PPU& ppu) {
 }
 
 void
-stdu(PPU& ppu) {
+stdu(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, ds);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -590,7 +593,7 @@ stdu(PPU& ppu) {
 
 
 void
-stdx(PPU& ppu) {
+stdx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
@@ -600,7 +603,7 @@ stdx(PPU& ppu) {
 }
 
 void
-stdux(PPU& ppu) {
+stdux(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
@@ -612,7 +615,7 @@ stdux(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point load/store byte reversed
 void
-lhbrx(PPU& ppu) {
+lhbrx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -623,7 +626,7 @@ lhbrx(PPU& ppu) {
 }
 
 void
-lwbrx(PPU& ppu) {
+lwbrx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -634,7 +637,7 @@ lwbrx(PPU& ppu) {
 }
 
 void
-sthbrx(PPU& ppu) {
+sthbrx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -645,7 +648,7 @@ sthbrx(PPU& ppu) {
 }
 
 void
-stwbrx(PPU& ppu) {
+stwbrx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -658,7 +661,7 @@ stwbrx(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point arithmetic - check all insts!!!!
 void
-addi(PPU& ppu) {
+addi(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, simm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t imm{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
@@ -667,7 +670,7 @@ addi(PPU& ppu) {
 }
 
 void
-addis(PPU& ppu) {
+addis(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, simm);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -676,7 +679,7 @@ addis(PPU& ppu) {
 }
 
 void
-addic(PPU& ppu) {
+addic(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, simm);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -697,7 +700,7 @@ addic(PPU& ppu) {
 }
 
 void
-addicd(PPU& ppu) {
+addicd(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, simm);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -722,7 +725,7 @@ addicd(PPU& ppu) {
 }
 
 void
-add(PPU& ppu) {
+add(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t a{ gpr[ra] };
@@ -748,7 +751,7 @@ add(PPU& ppu) {
 }
 
 void
-subf(PPU& ppu) {
+subf(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t a{ gpr[ra] };
@@ -776,7 +779,7 @@ subf(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point compare
 void
-cmpi(PPU& ppu) {
+cmpi(PPUThread& ppu) {
 	DEFINE_OPS(crfd, l, ra, simm);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -789,7 +792,7 @@ cmpi(PPU& ppu) {
 }
 
 void
-cmp(PPU& ppu) {
+cmp(PPUThread& ppu) {
 	DEFINE_OPS(crfd, l, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -803,7 +806,7 @@ cmp(PPU& ppu) {
 }
 
 void
-cmpli(PPU& ppu) {
+cmpli(PPUThread& ppu) {
 	DEFINE_OPS(crfd, l, ra, uimm);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -815,7 +818,7 @@ cmpli(PPU& ppu) {
 }
 
 void
-cmpl(PPU& ppu) {
+cmpl(PPUThread& ppu) {
 	DEFINE_OPS(crfd, l, ra, rb);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -829,7 +832,7 @@ cmpl(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point logical
 void
-andi(PPU& ppu) {
+andi(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -842,7 +845,7 @@ andi(PPU& ppu) {
 }
 
 void
-andis(PPU& ppu) {
+andis(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -855,7 +858,7 @@ andis(PPU& ppu) {
 }
 
 void
-ori(PPU& ppu) {
+ori(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -866,7 +869,7 @@ ori(PPU& ppu) {
 }
 
 void
-oris(PPU& ppu) {
+oris(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -877,7 +880,7 @@ oris(PPU& ppu) {
 }
 
 void
-xori(PPU& ppu) {
+xori(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -888,7 +891,7 @@ xori(PPU& ppu) {
 }
 
 void
-xoris(PPU& ppu) {
+xoris(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, uimm);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t s{ gpr[rs] };
@@ -899,7 +902,7 @@ xoris(PPU& ppu) {
 }
 
 void
-andx(PPU& ppu) {
+andx(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ gpr[rs] & gpr[rb] };
@@ -910,7 +913,7 @@ andx(PPU& ppu) {
 }
 
 void
-orx(PPU& ppu) {
+orx(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ gpr[rs] | gpr[rb] };
@@ -921,7 +924,7 @@ orx(PPU& ppu) {
 }
 
 void
-xorx(PPU& ppu) {
+xorx(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ gpr[rs] ^ gpr[rb] };
@@ -932,7 +935,7 @@ xorx(PPU& ppu) {
 }
 
 void
-nand(PPU& ppu) {
+nand(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ ~(gpr[rs] & gpr[rb]) };
@@ -943,7 +946,7 @@ nand(PPU& ppu) {
 }
 
 void
-nor(PPU& ppu) {
+nor(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ ~(gpr[rs] | gpr[rb]) };
@@ -954,7 +957,7 @@ nor(PPU& ppu) {
 }
 
 void
-andc(PPU& ppu) {
+andc(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ gpr[rs] & ~gpr[rb] };
@@ -965,7 +968,7 @@ andc(PPU& ppu) {
 }
 
 void
-eqv(PPU& ppu) {
+eqv(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ ~(gpr[rs] ^ gpr[rb]) };
@@ -976,7 +979,7 @@ eqv(PPU& ppu) {
 }
 
 void
-orc(PPU& ppu) {
+orc(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ gpr[rs] | ~gpr[rb] };
@@ -987,7 +990,7 @@ orc(PPU& ppu) {
 }
 
 void
-extsb(PPU& ppu) {
+extsb(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(gpr[rs]))) };
@@ -998,7 +1001,7 @@ extsb(PPU& ppu) {
 }
 
 void
-extsh(PPU& ppu) {
+extsh(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(gpr[rs]))) };
@@ -1009,7 +1012,7 @@ extsh(PPU& ppu) {
 }
 
 void
-extsw(PPU& ppu) {
+extsw(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(gpr[rs]))) };
@@ -1020,7 +1023,7 @@ extsw(PPU& ppu) {
 }
 
 void
-cntlzd(PPU& ppu) {
+cntlzd(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ __lzcnt64(gpr[rs]) };
@@ -1031,7 +1034,7 @@ cntlzd(PPU& ppu) {
 }
 
 void
-cntlzw(PPU& ppu) {
+cntlzw(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ __lzcnt(static_cast<uint32_t>(gpr[rs])) };
@@ -1042,7 +1045,7 @@ cntlzw(PPU& ppu) {
 }
 
 void
-popcntb(PPU& ppu) {
+popcntb(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -1057,7 +1060,7 @@ popcntb(PPU& ppu) {
 #pragma endregion
 #pragma region fixed point rotate and shift
 void
-rlwinm(PPU& ppu) {
+rlwinm(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, sh, mb, me);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t r{ rot::rotl32dup(gpr[rs], sh) & rot::mask64(mb + 32, me + 32) };
@@ -1067,7 +1070,7 @@ rlwinm(PPU& ppu) {
 }
 
 void
-rlwnm(PPU& ppu) {
+rlwnm(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb, mb, me);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t n{ static_cast<uint32_t>(gpr[rb] & 0x1F) };
@@ -1078,7 +1081,7 @@ rlwnm(PPU& ppu) {
 }
 
 void
-rlwimi(PPU& ppu) {
+rlwimi(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, sh, mb, me);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t m{ rot::mask64(mb + 32, me + 32) };
@@ -1089,7 +1092,7 @@ rlwimi(PPU& ppu) {
 }
 
 void
-rldicl(PPU& ppu) {
+rldicl(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t sh{ ppu.inst.Sh64() };
@@ -1101,7 +1104,7 @@ rldicl(PPU& ppu) {
 }
 
 void
-rldicr(PPU& ppu) {
+rldicr(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t sh{ ppu.inst.Sh64() };
@@ -1113,7 +1116,7 @@ rldicr(PPU& ppu) {
 }
 
 void
-rldic(PPU& ppu) {
+rldic(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t sh{ ppu.inst.Sh64() };
@@ -1125,7 +1128,7 @@ rldic(PPU& ppu) {
 }
 
 void
-rldimi(PPU& ppu) {
+rldimi(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t sh{ ppu.inst.Sh64() };
@@ -1138,7 +1141,7 @@ rldimi(PPU& ppu) {
 }
 
 void
-rldcl(PPU& ppu) {
+rldcl(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t n{ static_cast<uint32_t>(gpr[rb] & 0x3F) };
@@ -1150,7 +1153,7 @@ rldcl(PPU& ppu) {
 }
 
 void
-rldcr(PPU& ppu) {
+rldcr(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs, rb);
 	auto& gpr{ ppu.reg.gpr };
 	const uint32_t n{ static_cast<uint32_t>(gpr[rb] & 0x3F) };
@@ -1164,7 +1167,7 @@ rldcr(PPU& ppu) {
 #pragma endregion
 #pragma region move to/from system registers
 void
-mtspr(PPU& ppu) {
+mtspr(PPUThread& ppu) {
 	DEFINE_OPS(spr, rs);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t n{ ppu.inst.Spr() };
@@ -1180,7 +1183,7 @@ mtspr(PPU& ppu) {
 }
 
 void
-mfspr(PPU& ppu) {
+mfspr(PPUThread& ppu) {
 	DEFINE_OPS(rd, spr);
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t n{ ppu.inst.Spr() };
@@ -1196,7 +1199,7 @@ mfspr(PPU& ppu) {
 }
 
 void
-mtcrf(PPU& ppu) {
+mtcrf(PPUThread& ppu) {
 	DEFINE_OPS(crm, rs);
 	auto& gpr{ ppu.reg.gpr };
 
@@ -1212,7 +1215,7 @@ mtcrf(PPU& ppu) {
 }
 
 void
-mfcr(PPU& ppu) {
+mfcr(PPUThread& ppu) {
 	DEFINE_OPS(rd);
 	ppu.reg.gpr[rd] = static_cast<uint64_t>(ppu.reg.cr);
 }
@@ -1426,7 +1429,7 @@ static_assert(static_cast<size_t>(InstMnemonic::Count) == _countof(insts));
 
 bool
 PPUCycle(
-	PPU& ppu) {
+	PPUThread& ppu) {
 	ppu.cia = ppu.reg.pc;
 	ppu.inst = ppu.guestMem->Read32(ppu.cia);
 

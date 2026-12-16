@@ -900,10 +900,10 @@ OutputDissassemblyToStdOut(
 }
 
 void
-PPUDump(const PPU& ppu) {
+PPUDump(const PPUThread& ppu) {
 	const PPURegisters& r{ ppu.reg };
 
-	printf("\n==== PPU dump ====\n");
+	printf("\n==== PPUThread dump ====\n");
 
 	// ---- Current instruction ---------------------------------------------------------
 	char disasm[LC_INSTRUCTION_LENGTH]{};

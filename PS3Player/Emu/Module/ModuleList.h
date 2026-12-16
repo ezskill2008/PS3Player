@@ -10,7 +10,7 @@
 
 struct GuestMem;
 
-typedef bool(*HleFunc)(PPU& ppu);
+typedef bool(*HleFunc)(PPUThread& ppu);
 
 // Guest address ranges of a module's export (libent) and import (libstub) tables.
 // EXEC: from SysPrxParam. PRX: from PrxModuleInfo.
@@ -64,10 +64,10 @@ public:
 	// The stub area must already be mapped.
 	bool BindRemaining();
 
-	// Called by the PPU's sc handler. False if the function is not implemented.
+	// Called by the PPUThread's sc handler. False if the function is not implemented.
 	bool CallHle(
 		uint32_t index,
-		PPU& ppu) const;
+		PPUThread& ppu) const;
 
 	// Returns the OPD address, or 0 if nothing exports it.
 	uint32_t FindExport(
