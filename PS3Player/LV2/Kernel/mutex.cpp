@@ -1,7 +1,11 @@
-#include <PS3Player/LV2/Kernel/SysSync.h>
+#include <PS3Player/LV2/Kernel/mutex.h>
 
-#include <mutex>
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 
 struct LwWaiter {
@@ -24,7 +28,6 @@ struct LwMutexQueue {
 std::mutex													lwLock;
 std::unordered_map<uint32_t, std::shared_ptr<LwMutexQueue>>	lwQueues;
 uint32_t													lwNextId{ 1 };
-
 
 std::shared_ptr<LwMutexQueue>
 getLwMutexQueue(sys_lwmutex_pseudo_id_t id) {
@@ -250,36 +253,213 @@ _sys_lwmutex_trylock(
 }
 
 
+// ---------------------------------------------------------------- sys_mutex
+
+constexpr uint32_t	kMutexRecursive{ 0x10 };
+constexpr uint32_t	kMutexNotRecursive{ 0x20 };
+// Longer waits are clamped, so the chrono conversion can't overflow (30 days in us).
+constexpr uint64_t	kMaxTimeoutUs{ 30ull * 24 * 60 * 60 * 1000000 };
+
+struct Mutex {
+	std::mutex				lock{};			// protects everything below
+	std::deque<LwWaiter*>	waiters{};
+	uint32_t				protocol{ 0 };	// 1 FIFO, 2 priority, 3 priority inheritance
+	bool					recursive{ false };
+	uint32_t				owner{ 0 };
+	uint32_t				count{ 0 };		// 0 = free
+	uint32_t				condRefs{ 0 };	// attached condition variables
+	bool					destroyed{ false };
+	uint64_t				name{ 0 };
+};
+
+std::mutex												mtxLock{};
+std::unordered_map<uint32_t, std::shared_ptr<Mutex>>	mtxObjects{};
+uint32_t												mtxNextId{ 1 };
+
+std::shared_ptr<Mutex>
+getMutex(sys_mutex_t id) {
+	std::lock_guard lock{ mtxLock };
+
+	auto it{ mtxObjects.find(id) };
+	return it != mtxObjects.end() ? it->second : nullptr;
+}
+
+// mutex.lock must be held. Takes a free mutex or handles a relock by the owner.
+// Returns CELL_EBUSY if another thread owns it.
+static CellErr
+tryAcquire(Mutex& mutex, uint32_t threadId) {
+	if (mutex.count == 0) {
+		mutex.owner = threadId;
+		mutex.count = 1;
+		return CELL_OK;
+	}
+
+	if (mutex.owner != threadId) return CELL_EBUSY;
+	if (!mutex.recursive) return CELL_EDEADLK;
+	if (mutex.count == UINT32_MAX) return CELL_EKRESOURCE;
+
+	++mutex.count;
+	return CELL_OK;
+}
+
+// mutex.lock must be held and there must be at least one waiter.
+static LwWaiter*
+popMutexWaiter(Mutex& mutex) {
+	auto it{ mutex.waiters.begin() };
+
+	// Priority inheritance is treated as plain priority. Lower value runs first,
+	// equal priorities stay FIFO.
+	if (mutex.protocol != 1) {
+		it = std::min_element(
+			mutex.waiters.begin(),
+			mutex.waiters.end(),
+			[](const LwWaiter* a, const LwWaiter* b) {
+				return a->priority < b->priority;
+			});
+	}
+
+	LwWaiter* waiter{ *it };
+	mutex.waiters.erase(it);
+
+	return waiter;
+}
+
 int
 sys_mutex_create(
 	PPUThread& thread,
 	ptr_t<sys_mutex_t> mutex_id,
 	ptr_t<sys_mutex_attribute_t> attr) {
-	return CELL_ENOSYS;
+	if (!(mutex_id.guestAddr && attr.guestAddr)) return CELL_EFAULT;
+
+	GuestMem& mem{ *thread.guestMem };
+	if (!(mem.IsMapped(mutex_id.guestAddr, mutex_id.ptrSize)
+		&& mem.IsMapped(attr.guestAddr, attr.ptrSize))) return CELL_EFAULT;
+
+	// Guest memory is big endian, so read field by field.
+	const uint32_t protocol{ mem.Read32(attr.guestAddr + offsetof(sys_mutex_attribute_t, protocol)) };
+	const uint32_t recursive{ mem.Read32(attr.guestAddr + offsetof(sys_mutex_attribute_t, recursive)) };
+
+	if (protocol < 1 || protocol > 3) return CELL_EINVAL;
+	if (recursive != kMutexRecursive && recursive != kMutexNotRecursive) return CELL_EINVAL;
+
+	auto mutex{ std::make_shared<Mutex>() };
+	mutex->protocol = protocol;
+	mutex->recursive = recursive == kMutexRecursive;
+	mutex->name = mem.Read64(attr.guestAddr + offsetof(sys_mutex_attribute_t, name));
+
+	sys_mutex_t id{};
+
+	{
+		std::lock_guard lock{ mtxLock };
+
+		do {
+			id = mtxNextId++;
+		} while (id == 0 || mtxObjects.contains(id));
+
+		mtxObjects.emplace(id, mutex);
+	}
+
+	mem.Write32(mutex_id.guestAddr, id);
+
+	return CELL_OK;
 }
 
 int
 sys_mutex_destroy(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
-	return CELL_ENOSYS;
+	std::lock_guard tableLock{ mtxLock };
+
+	auto it{ mtxObjects.find(mutex_id) };
+	if (it == mtxObjects.end()) return CELL_ESRCH;
+
+	const std::shared_ptr<Mutex> mutex{ it->second };
+	std::lock_guard lock{ mutex->lock };
+
+	if (mutex->count || !mutex->waiters.empty()) return CELL_EBUSY;
+	if (mutex->condRefs) return CELL_EPERM;
+
+	mutex->destroyed = true;
+	mtxObjects.erase(it);
+
+	return CELL_OK;
 }
 
 int
 sys_mutex_lock(
+	PPUThread& thread,
 	sys_mutex_t mutex_id,
 	uint64_t timeout) {
-	return CELL_ENOSYS;
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return CELL_ESRCH;
+
+	LwWaiter waiter{};
+	waiter.threadId = thread.threadId;
+	waiter.priority = static_cast<int32_t>(thread.threadPriority);
+
+	std::unique_lock lock{ mutex->lock };
+
+	if (mutex->destroyed) return CELL_ESRCH;
+
+	const CellErr result{ tryAcquire(*mutex, thread.threadId) };
+	if (result != CELL_EBUSY) return result;
+
+	mutex->waiters.push_back(&waiter);
+
+	const auto woken{ [&waiter]() { return waiter.woken; } };
+
+	if (timeout == 0) {
+		waiter.cv.wait(lock, woken);
+	}
+	else if (!waiter.cv.wait_for(lock,
+		std::chrono::microseconds{ std::min(timeout, kMaxTimeoutUs) }, woken)) {
+		std::erase(mutex->waiters, &waiter);
+		return CELL_ETIMEDOUT;
+	}
+
+	// The unlocking thread has already made us the owner.
+	return CELL_OK;
 }
 
 int
 sys_mutex_trylock(
+	PPUThread& thread,
 	sys_mutex_t mutex_id) {
-	return CELL_ENOSYS;
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return CELL_ESRCH;
+
+	std::lock_guard lock{ mutex->lock };
+
+	if (mutex->destroyed) return CELL_ESRCH;
+
+	return tryAcquire(*mutex, thread.threadId);
 }
 
 int
 sys_mutex_unlock(
+	PPUThread& thread,
 	sys_mutex_t mutex_id) {
-	return CELL_ENOSYS;
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return CELL_ESRCH;
+
+	std::lock_guard lock{ mutex->lock };
+
+	if (mutex->destroyed) return CELL_ESRCH;
+	if (mutex->count == 0 || mutex->owner != thread.threadId) return CELL_EPERM;
+
+	if (--mutex->count) return CELL_OK;
+
+	if (mutex->waiters.empty()) {
+		mutex->owner = 0;
+		return CELL_OK;
+	}
+
+	// Direct handoff: the waiter owns the mutex before it even wakes.
+	LwWaiter* waiter{ popMutexWaiter(*mutex) };
+	mutex->owner = waiter->threadId;
+	mutex->count = 1;
+	waiter->woken = true;
+	waiter->cv.notify_one();
+
+	return CELL_OK;
 }

@@ -146,6 +146,10 @@
     <ClCompile Include="Core\Main.cpp" />
     <ClCompile Include="DissAsm\DissAsm.cpp" />
     <ClCompile Include="Emu\Emu.cpp" />
+    <ClCompile Include="Emu\Tls.cpp" />
+    <ClCompile Include="LV2\Kernel\memory.cpp" />
+    <ClCompile Include="LV2\Kernel\mutex.cpp" />
+    <ClCompile Include="LV2\Kernel\sprocess.cpp" />
     <ClCompile Include="LV2\Kernel\Syscall.cpp" />
     <ClCompile Include="Emu\Module\Elf.cpp" />
     <ClCompile Include="Emu\PPU\PPU.cpp" />
@@ -153,7 +157,7 @@
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
     <ClCompile Include="Emu\Module\ModuleList.cpp" />
-    <ClCompile Include="LV2\Kernel\SysSync.cpp" />
+    <ClCompile Include="LV2\Kernel\tty.cpp" />
     <ClCompile Include="Vfs\Vfs.cpp" />
     <ClCompile Include="Vfs\VfsHost.cpp" />
     <ClCompile Include="Vfs\VfsIso.cpp" />
@@ -162,6 +166,10 @@
     <ClInclude Include="Core\GuestMem.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="Emu\Tls.h" />
+    <ClInclude Include="LV2\Kernel\memory.h" />
+    <ClInclude Include="LV2\Kernel\mutex.h" />
+    <ClInclude Include="LV2\Kernel\sprocess.h" />
     <ClInclude Include="LV2\Kernel\Syscall.h" />
     <ClInclude Include="Emu\Module\Elf.h" />
     <ClInclude Include="Emu\Module\StubAllocator.h" />
@@ -170,7 +178,7 @@
     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
     <ClInclude Include="Emu\Process.h" />
     <ClInclude Include="Emu\Module\ModuleList.h" />
-    <ClInclude Include="LV2\Kernel\SysSync.h" />
+    <ClInclude Include="LV2\Kernel\tty.h" />
     <ClInclude Include="Vfs\Vfs.h" />
     <ClInclude Include="Vfs\VfsHost.h" />
     <ClInclude Include="Vfs\VfsIso.h" />

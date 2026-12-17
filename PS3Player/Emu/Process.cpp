@@ -1,9 +1,23 @@
 #include <PS3Player/Emu/Process.h>
+#include <PS3Player/LV2/Kernel/sprocess.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
+
+Process::~Process() {
+	_sys_release_tls_memory(mPPU);
+	mMemory.Release();
+}
 
 bool
 Process::Init() {
-	return mMemory.Init() && mModules.Init();
+	bool result{ mMemory.Init() && mModules.Init() };
+	if (!result) return false;
+
+	mPPU.guestMem = &mMemory;
+
+	int r{ _sys_init_tls_memory(mPPU) };
+	if (r != CELL_OK) return false;
+
+	return true;
 }
 
 bool
@@ -52,6 +66,13 @@ Process::LoadExecutable(
 	mPPU.reg.gpr[1] = (kStackBase + mProcParams.primaryStackSize - 0x200) & ~0xFull;
 	mPPU.reg.gpr[2] = prg.opd.toc;
 	mPPU.guestMem = &mMemory;
+
+	int r{ _sys_load_tls(mPPU,
+		mTlsTemplate.guestAddr,
+		mTlsTemplate.memorySize,
+		mTlsTemplate.fileSize,
+		mTlsTemplate.alignment) };
+	if (r != CELL_OK) return false;
 
 	return true;
 }
@@ -151,17 +172,44 @@ Process::loadSegments(
 
 			segs.push_back(static_cast<uint32_t>(addr));
 
-			if (p.type != PT_LOAD || p.memsz == 0) continue;
+			if (p.memsz == 0) continue;
 			if (p.filesz > p.memsz || end >= GuestMem::kSize)
 				return false;
 
-			if (!mMemory.Map(static_cast<uint32_t>(addr), p.memsz, (p.flags & PF_EXEC) != 0))
+			if (!mMemory.Map(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz), (p.flags & PF_EXEC) != 0))
 				return false;
 
 			reader.SetPosition(p.offset);
 			reader.ReadBytes(mMemory.base + addr, p.filesz);
 
 			if (end > segEnd) segEnd = static_cast<uint32_t>(end);
+		} break;
+		case PT_TLS: {
+			if (p.memsz == 0) continue;
+			if (p.filesz > p.memsz) return false;
+
+			const uint64_t alignment{ std::max<uint64_t>(p.align, 1) };
+			const uint64_t addr{ base
+				? base + p.vaddr
+				: p.vaddr };
+			const uint64_t end = addr + p.memsz;
+
+			if (end > GuestMem::kSize) return false;
+
+			reader.SetPosition(p.offset);
+			reader.ReadBytes(
+				mMemory.base + addr,
+				p.filesz);
+
+			memset(
+				mMemory.base + addr + p.filesz,
+				0,
+				p.memsz - p.filesz);
+
+			mTlsTemplate.guestAddr.guestAddr = static_cast<uint32_t>(addr);
+			mTlsTemplate.fileSize = static_cast<uint32_t>(p.filesz);
+			mTlsTemplate.memorySize = static_cast<uint32_t>(p.memsz);
+			mTlsTemplate.alignment = static_cast<uint32_t>(alignment);
 		} break;
 		case PT_SCE_LICINFO_1: {
 			if (!ReadProcParams(reader, p, mProcParams)) return false;

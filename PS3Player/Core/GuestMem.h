@@ -13,7 +13,7 @@ struct GuestMem {
 	static constexpr uint64_t	kSize{ 1ull << 32 };
 	static constexpr uint64_t	kPageSize{ 0x1000 };
 	static constexpr uint64_t	kPageMask{ kPageSize - 1 };
-	uint8_t*					base{ nullptr };
+	uint8_t* base{ nullptr };
 	std::vector<MemRange>		ranges;
 
 	bool Init() {
@@ -37,13 +37,13 @@ struct GuestMem {
 
 	bool Map(
 		uint32_t addr,
-		uint64_t size,
+		uint32_t size,
 		bool exec) {
 		if (!base) { printf("Map: Init() not called\n"); return false; }
 		if (size == 0) return true;
 
 		const uint64_t s{ uint64_t(addr) & ~kPageMask };
-		const uint64_t e{ (uint64_t(addr) + size + kPageMask) & ~kPageMask };
+		const uint64_t e{ (uint64_t(addr) + uint64_t(size) + kPageMask) & ~kPageMask };
 
 		if (e > kSize) { printf("Map: range 0x%llx-0x%llx exceeds guest space\n", s, e); return false; }
 
@@ -61,6 +61,67 @@ struct GuestMem {
 		}
 
 		ranges.push_back({ uint32_t(s), e, exec });
+		return true;
+	}
+
+
+	bool UnMap(
+		uint32_t addr,
+		uint32_t size) {
+		if (!base) {
+			printf("UnMap: Init() not called\n");
+			return false;
+		}
+
+		if (size == 0) return true;
+
+		const uint64_t s{ uint64_t(addr) & ~kPageMask };
+		const uint64_t e{ (uint64_t(addr) + uint64_t(size) + kPageMask) & ~kPageMask };
+
+		if (e > kSize) {
+			printf("UnMap: range exceeds guest space\n");
+			return false;
+		}
+
+		if (!IsMapped(uint32_t(s), uint32_t(e - s)))
+			return false;
+
+		if (!VirtualFree(base + s, size_t(e - s), MEM_DECOMMIT)) {
+			printf("UnMap: VirtualFree failed (error %lu)\n",
+				GetLastError());
+			return false;
+		}
+
+		std::vector<MemRange> updated;
+		updated.reserve(ranges.size() + 1);
+
+		for (const MemRange& r : ranges) {
+			// No overlap.
+			if (s >= r.end || e <= r.start) {
+				updated.push_back(r);
+				continue;
+			}
+
+			// Preserve the left portion.
+			if (s > r.start) {
+				updated.push_back({
+					r.start,
+					s,
+					r.exec
+					});
+			}
+
+			// Preserve the right portion.
+			if (e < r.end) {
+				updated.push_back({
+					uint32_t(e),
+					r.end,
+					r.exec
+					});
+			}
+		}
+
+		ranges = std::move(updated);
 		return true;
 	}
 

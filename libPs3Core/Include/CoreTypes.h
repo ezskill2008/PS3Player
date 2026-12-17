@@ -35,11 +35,43 @@ template<typename T>
 struct ptr_t {
 	uint32_t	guestAddr{};
 
+	ptr_t() = default;
 	constexpr ptr_t(uint64_t value) : guestAddr(static_cast<uint32_t>(value)) {}
 	constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
 
 	using ptrType = T;
 	constexpr static size_t ptrSize{ sizeof(T) };
+};
+
+template<>
+struct ptr_t<void> {
+	uint32_t	guestAddr{};
+
+	ptr_t() = default;
+	constexpr ptr_t(int32_t addr) : guestAddr(static_cast<uint32_t>(addr)) {}
+	constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
+	constexpr ptr_t(uint64_t value) : guestAddr(static_cast<uint32_t>(value)) {}
+
+	using ptrType = void;
+	constexpr static size_t ptrSize{ 0 };
+};
+
+using addr_t = ptr_t<void>;
+
+//to ensure proper releasing of resources in a file,
+//one can use this class giving it a release callback.
+class releaseHandler {
+public:
+	using releaseFunc = void(*)();
+
+	constexpr explicit releaseHandler(releaseFunc func) : mFunc{ func } {}
+	
+	~releaseHandler() {
+		if (mFunc) mFunc();
+	}
+
+private:
+	releaseFunc	mFunc{};
 };
 
 using CellErr = uint32_t;

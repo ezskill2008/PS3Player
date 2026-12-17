@@ -1,5 +1,9 @@
 #include <PS3Player/LV2/Kernel/Syscall.h>
-#include <PS3Player/LV2/Kernel/SysSync.h>
+
+#include <PS3Player/LV2/Kernel/memory.h>
+#include <PS3Player/LV2/Kernel/mutex.h>
+#include <PS3Player/LV2/Kernel/sprocess.h>
+#include <PS3Player/LV2/Kernel/tty.h>
 
 #include <array>
 #include <cstdint>
@@ -60,11 +64,18 @@ void syscallBinding(PPUThread& thread) {
 constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     std::array<systemCallFunc, 1024> arr{};
 
+    arr[22] = &syscallBinding<sys_process_exit2>;
+    
     arr[100] = &syscallBinding<sys_mutex_create>;
     arr[101] = &syscallBinding<sys_mutex_destroy>;
     arr[102] = &syscallBinding<sys_mutex_lock>;
     arr[103] = &syscallBinding<sys_mutex_trylock>;
     arr[104] = &syscallBinding<sys_mutex_unlock>;
+
+    arr[348] = &syscallBinding<sys_memory_allocate>;
+    arr[349] = &syscallBinding<sys_memory_free>;
+
+    arr[403] = &syscallBinding<sys_tty_write>;
 
     return arr;
 }

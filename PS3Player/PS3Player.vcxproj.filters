@@ -54,7 +54,19 @@
     <ClCompile Include="LV2\Kernel\Syscall.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LV2\Kernel\SysSync.cpp">
+    <ClCompile Include="LV2\Kernel\mutex.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Kernel\memory.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Kernel\tty.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Kernel\sprocess.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Emu\Tls.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -101,7 +113,19 @@
     <ClInclude Include="LV2\Kernel\Syscall.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LV2\Kernel\SysSync.h">
+    <ClInclude Include="LV2\Kernel\mutex.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\memory.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\tty.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sprocess.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\Tls.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

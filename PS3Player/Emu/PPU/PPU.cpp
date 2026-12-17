@@ -179,6 +179,7 @@ sc(PPUThread& ppu) {
 	Syscall(ppu);
 	if (ppu.reg.gpr[3] == CELL_ENOSYS) {
 		printf("Syscall ENOSYS!\n");
+		ppu.exitReq = 1;
 	}
 }
 
@@ -1460,6 +1461,8 @@ PPUCycle(
 	}
 
 	op(ppu);
+
+	if (ppu.exitReq) return false;
 
 	return true;
 }

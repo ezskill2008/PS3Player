@@ -43,7 +43,10 @@ int main() {
 	cfg.fwDirectory = "D:\\CEX";
 
 	Emulator emu{};
-	if(!emu.Init(cfg)) return -1;
+	if (!emu.Init(cfg)) {
+		return -1;
+		emu.Stop();
+	}
 
 	if (emu.BootIso(
 		"D:\\Games\\Minecraft - PlayStation 3 Edition (Europe).iso",

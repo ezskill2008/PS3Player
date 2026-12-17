@@ -133,3 +133,17 @@ constexpr inline uint64_t
 LcBit(unsigned n) {
 	return 1ULL << n;
 }
+
+template<typename T>
+constexpr T
+LcAlignUp(T value, T alignment) noexcept {
+	static_assert(std::is_integral_v<T>);
+	return (value + alignment - 1) & ~(alignment - 1);
+}
+
+template<typename T>
+constexpr T
+LcAlignDown(T value, T alignment) noexcept {
+	static_assert(std::is_integral_v<T>);
+	return value & ~(alignment - 1);
+}

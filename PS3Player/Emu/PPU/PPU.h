@@ -29,6 +29,8 @@ typedef struct PPUThread {
 	uint32_t		cia{ 0 };
 	uint32_t		threadId{};
 	uint32_t		threadPriority{};
+	uint32_t		exitReq{ 0 };
+	uint32_t		exitCode{ 0 };
 } PPUThread;
 
 bool PPUCycle(
