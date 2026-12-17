@@ -34,6 +34,7 @@ int _sys_lwmutex_create(
 
 UNTESTED("Not yet hit during testing.")
 int _sys_lwmutex_destroy(
+    PPUThread& thread,
     sys_lwmutex_pseudo_id_t lwmutex);
 
 UNTESTED("Not yet hit during testing.")

@@ -1,12 +1,10 @@
-#include <PS3Player/LV2/Kernel/mutex.h>
+#include <PS3Player/LV2/Kernel/sys_mutex.h>
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
-#include <mutex>
-#include <unordered_map>
 
 struct LwWaiter {
 	std::condition_variable	cv;

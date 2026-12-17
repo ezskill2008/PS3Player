@@ -1,5 +1,5 @@
 #include <PS3Player/Emu/Process.h>
-#include <PS3Player/LV2/Kernel/sprocess.h>
+#include <PS3Player/LV2/Kernel/sys_process.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
 
 Process::~Process() {

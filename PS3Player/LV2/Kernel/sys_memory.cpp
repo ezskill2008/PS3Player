@@ -1,4 +1,4 @@
-#include <PS3Player/LV2/Kernel/memory.h>
+#include <PS3Player/LV2/Kernel/sys_memory.h>
 
 #include <unordered_map>
 

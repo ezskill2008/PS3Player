@@ -1,4 +1,4 @@
-#include <PS3Player/LV2/Kernel/tty.h>
+#include <PS3Player/LV2/Kernel/sys_tty.h>
 
 int
 sys_tty_write(

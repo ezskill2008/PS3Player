@@ -1,5 +1,5 @@
-#include <PS3Player/LV2/Kernel/sprocess.h>
-#include <PS3Player/LV2/Kernel/memory.h>
+#include <PS3Player/LV2/Kernel/sys_process.h>
+#include <PS3Player/LV2/Kernel/sys_memory.h>
 
 constexpr static uint32_t	kTlsSize{ 0x40000 };
 addr_t						gTlsMemory{};
