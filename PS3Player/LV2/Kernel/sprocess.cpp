@@ -27,9 +27,9 @@ _sys_init_tls_memory(
 		SYS_MEMORY_PAGE_SIZE_64K,
 		0) };
 
-	const uint64_t addr{ mem.Read64(0) };
+	const uint32_t addr{ mem.Read32(0) };
 
-	mem.UnMap(0, sizeof(uint64_t));
+	mem.UnMap(0, sizeof(uint32_t));
 	
 	if (res != CELL_OK) return res;
 

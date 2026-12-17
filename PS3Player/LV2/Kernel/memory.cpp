@@ -30,7 +30,7 @@ sys_memory_allocate(
 	gRegions[gMemoryNext] = region;
 	gMemoryNext += kMemoryAlign1M;
 
-	thread.guestMem->Write64(alloc_addr.guestAddr, region.start.guestAddr);
+	thread.guestMem->Write32(alloc_addr.guestAddr, region.start.guestAddr);
 
 	return CELL_OK;
 }

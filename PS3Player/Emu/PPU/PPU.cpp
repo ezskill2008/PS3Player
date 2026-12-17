@@ -88,6 +88,53 @@ updateRc(PPUThread& ppu, uint64_t r) {
 	}
 }
 }
+namespace xer {
+inline void
+setCA(PPUThread& ppu, bool ca) {
+	if (ca) {
+		ppu.reg.xer |= XER_CA;
+	}
+	else {
+		ppu.reg.xer &= ~XER_CA;
+	}
+}
+
+inline void
+setOV(PPUThread& ppu, bool ov) {
+	if (ov) {
+		ppu.reg.xer |= (XER_OV | XER_SO);   // set OV, and SO is sticky
+	}
+	else {
+		ppu.reg.xer &= ~XER_OV;             // clear OV only; SO is never cleared here
+	}
+}
+
+inline uint8_t
+getCA(const PPUThread& ppu) {
+	return (ppu.reg.xer & XER_CA) != 0 ? 1 : 0;
+}
+}
+namespace arith {
+inline void
+finishXo(PPUThread& ppu, int64_t crValue, bool ov) {
+	if (ppu.inst.oe) {
+		xer::setOV(ppu, ov);
+	}
+	if (ppu.inst.rc) {
+		cr::setCRFixedPoint(ppu, crValue, (ppu.reg.xer & XER_SO) != 0);
+	}
+}
+
+inline void
+addExtended(PPUThread& ppu, uint64_t rd, uint64_t x, uint64_t y, uint8_t cin) {
+	uint64_t r{ 0 };
+	const uint8_t cout{ _addcarry_u64(cin, x, y, &r) };
+
+	ppu.reg.gpr[rd] = r;
+	xer::setCA(ppu, cout != 0);
+	finishXo(ppu, static_cast<int64_t>(r), (((x ^ r) & (y ^ r)) >> 63) != 0);
+}
+}
 
 namespace branch {
 #pragma region branch
@@ -660,7 +707,7 @@ stwbrx(PPUThread& ppu) {
 }
 
 #pragma endregion
-#pragma region fixed point arithmetic - check all insts!!!!
+#pragma region fixed point arithmetic
 void
 addi(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, simm);
@@ -775,6 +822,222 @@ subf(PPUThread& ppu) {
 			static_cast<int64_t>(r),
 			(ppu.reg.xer & XER_SO) != 0);
 	}
+}
+
+void
+neg(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra);
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t a{ gpr[ra] };
+	const uint64_t r{ ~a + 1 };
+
+	gpr[rd] = r;
+
+	if (ppu.inst.oe) {
+		const bool ov{ a == 0x8000000000000000ull };
+		if (ov) {
+			ppu.reg.xer |= (XER_OV | XER_SO);   // set OV, and SO is sticky
+		}
+		else {
+			ppu.reg.xer &= ~XER_OV;             // clear OV only; SO is never cleared here
+		}
+	}
+	if (ppu.inst.rc) {
+		cr::setCRFixedPoint(ppu,
+			static_cast<int64_t>(r),
+			(ppu.reg.xer & XER_SO) != 0);
+	}
+}
+
+void
+mulli(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, simm);
+	auto& gpr{ ppu.reg.gpr };
+	const int64_t imm{ static_cast<int16_t>(simm) };
+
+	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(gpr[ra]) * imm);
+}
+
+void
+subfic(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, simm);
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t imm{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
+
+	uint64_t r{ 0 };
+	const uint8_t cout{ _addcarry_u64(1, ~gpr[ra], imm, &r) };
+
+	gpr[rd] = r;
+	xer::setCA(ppu, cout != 0);
+}
+
+void
+addc(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ppu.reg.gpr[rb], 0);
+}
+
+void
+adde(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ppu.reg.gpr[rb], xer::getCA(ppu));
+}
+
+void
+addme(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra);
+	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ~0ull, xer::getCA(ppu));
+}
+
+void
+addze(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra);
+	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], 0, xer::getCA(ppu));
+}
+
+void
+subfc(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ppu.reg.gpr[rb], 1);
+}
+
+void
+subfe(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ppu.reg.gpr[rb], xer::getCA(ppu));
+}
+
+void
+subfme(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra);
+	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ~0ull, xer::getCA(ppu));
+}
+
+void
+subfze(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra);
+	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], 0, xer::getCA(ppu));
+}
+
+void
+mullw(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const int64_t a{ static_cast<int32_t>(gpr[ra]) };
+	const int64_t b{ static_cast<int32_t>(gpr[rb]) };
+	const int64_t r{ a * b };
+
+	gpr[rd] = static_cast<uint64_t>(r);
+	arith::finishXo(ppu, r, r != static_cast<int64_t>(static_cast<int32_t>(r)));
+}
+
+void
+mulhw(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const int64_t a{ static_cast<int32_t>(gpr[ra]) };
+	const int64_t b{ static_cast<int32_t>(gpr[rb]) };
+	const int64_t r{ (a * b) >> 32 };
+
+	gpr[rd] = static_cast<uint64_t>(r);
+	cr::updateRc(ppu, gpr[rd]);
+}
+
+void
+mulhwu(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t a{ static_cast<uint32_t>(gpr[ra]) };
+	const uint64_t b{ static_cast<uint32_t>(gpr[rb]) };
+	const uint64_t r{ (a * b) >> 32 };
+
+	gpr[rd] = r;
+	cr::updateRc(ppu, r);
+}
+
+void
+mulld(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	int64_t hi{ 0 };
+	const int64_t lo{ _mul128(static_cast<int64_t>(gpr[ra]), static_cast<int64_t>(gpr[rb]), &hi) };
+
+	gpr[rd] = static_cast<uint64_t>(lo);
+	arith::finishXo(ppu, lo, hi != (lo >> 63));   // overflow if the 128-bit product doesn't fit in 64
+}
+
+void
+mulhd(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	int64_t hi{ 0 };
+	_mul128(static_cast<int64_t>(gpr[ra]), static_cast<int64_t>(gpr[rb]), &hi);
+
+	gpr[rd] = static_cast<uint64_t>(hi);
+	cr::updateRc(ppu, gpr[rd]);
+}
+
+void
+mulhdu(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	uint64_t hi{ 0 };
+	_umul128(gpr[ra], gpr[rb], &hi);
+
+	gpr[rd] = hi;
+	cr::updateRc(ppu, hi);
+}
+
+void
+divw(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const int32_t a{ static_cast<int32_t>(gpr[ra]) };
+	const int32_t b{ static_cast<int32_t>(gpr[rb]) };
+	const bool ov{ b == 0 || (a == INT32_MIN && b == -1) };
+	const uint32_t r{ ov ? 0u : static_cast<uint32_t>(a / b) };
+
+	gpr[rd] = r;
+	arith::finishXo(ppu, static_cast<int32_t>(r), ov);
+}
+
+void
+divwu(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
+	const uint32_t b{ static_cast<uint32_t>(gpr[rb]) };
+	const bool ov{ b == 0 };
+	const uint32_t r{ ov ? 0u : a / b };
+
+	gpr[rd] = r;
+	arith::finishXo(ppu, static_cast<int32_t>(r), ov);
+}
+
+void
+divd(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const int64_t a{ static_cast<int64_t>(gpr[ra]) };
+	const int64_t b{ static_cast<int64_t>(gpr[rb]) };
+	const bool ov{ b == 0 || (a == INT64_MIN && b == -1) };
+	const int64_t r{ ov ? 0 : a / b };
+
+	gpr[rd] = static_cast<uint64_t>(r);
+	arith::finishXo(ppu, r, ov);
+}
+
+void
+divdu(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t a{ gpr[ra] };
+	const uint64_t b{ gpr[rb] };
+	const bool ov{ b == 0 };
+	const uint64_t r{ ov ? 0 : a / b };
+
+	gpr[rd] = r;
+	arith::finishXo(ppu, static_cast<int64_t>(r), ov);
 }
 
 #pragma endregion
@@ -1228,8 +1491,8 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	nullptr,	//0
 	nullptr,	//1
 	nullptr,	//2
-	nullptr,	//3
-	nullptr,	//4
+	fixedp::mulli,	//3
+	fixedp::subfic,	//4
 	fixedp::cmpli,	//5
 	fixedp::cmpi,	//6
 	fixedp::addic,	//7
@@ -1327,26 +1590,26 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	nullptr,	//99
 	nullptr,	//100
 	fixedp::add,	//101
-	nullptr,	//102
-	nullptr,	//103
-	nullptr,	//104
-	nullptr,	//105
+	fixedp::addc,	//102
+	fixedp::adde,	//103
+	fixedp::addme,	//104
+	fixedp::addze,	//105
 	fixedp::subf,	//106
-	nullptr,	//107
-	nullptr,	//108
-	nullptr,	//109
-	nullptr,	//110
-	nullptr,	//111
-	nullptr,	//112
-	nullptr,	//113
-	nullptr,	//114
-	nullptr,	//115
-	nullptr,	//116
-	nullptr,	//117
-	nullptr,	//118
-	nullptr,	//119
-	nullptr,	//120
-	nullptr,	//121
+	fixedp::subfc,	//107
+	fixedp::subfe,	//108
+	fixedp::subfme,	//109
+	fixedp::subfze,	//110
+	fixedp::neg,	//111
+	fixedp::mullw,	//112
+	fixedp::mulld,	//113
+	fixedp::mulhw,	//114
+	fixedp::mulhwu,	//115
+	fixedp::mulhd,	//116
+	fixedp::mulhdu,	//117
+	fixedp::divw,	//118
+	fixedp::divwu,	//119
+	fixedp::divd,	//120
+	fixedp::divdu,	//121
 	fixedp::andx,	//122
 	fixedp::andc,	//123
 	fixedp::orx,	//124

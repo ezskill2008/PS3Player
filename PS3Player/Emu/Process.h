@@ -22,13 +22,13 @@ public:
 	bool LoadExecutable(const char* guestPath);        // SELF/ELF -> map segments, make main thread
 	bool LoadModule(const char* guestPath);            // PRX: returns after relocation + import resolve
 
-	Emulator& mEmu;
+	Emulator&		mEmu;
 	GuestMem		mMemory{};
 	SysProcessParam	mProcParams{};
 	uint32_t		mNextPrxAddr{ kPrxBase };
-	PPUThread		mPPU{};
 	ModuleList		mModules{ mMemory };
 	TlsTemplate		mTlsTemplate{};
+	PPUThread		mPPU{};
 
 private:
 	bool loadElfProgram(const char* guestPath,
