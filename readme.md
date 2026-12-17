@@ -25,3 +25,6 @@ SELF 0x04 0x001C ERK RIV\
 SELF 0x08 0x0000 ERK RIV\
 PKG  0x00 0x0000 ERK RIV\
 PKG  0x01 0x0000 ERK RIV\
+
+Notes to self:\\
+sys_** files need to be fully verified to use correct types.
