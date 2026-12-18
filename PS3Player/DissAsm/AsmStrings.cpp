@@ -269,7 +269,7 @@ constexpr static const char* gMnemonicStrs[]{
 };
 
 constexpr static const char* gSysCallStrs[]{
-	"NULL"
+	"NULL",
 	"sys_process_getpid",
 	"sys_process_wait_for_child",
 	"sys_process_exit",
@@ -285,7 +285,7 @@ constexpr static const char* gSysCallStrs[]{
 	"sys_process_get_id",
 	"sys_process_is_spu_lock_line_reservation_address",
 	"sys_process_create",
-	"unk16"
+	"unk16",
 	"sys_process_create_primary_ppu_thread",
 	"sys_process_getppid",
 	"sys_process_kill",
@@ -383,8 +383,246 @@ constexpr static const char* gSysCallStrs[]{
 	"_sys_lwcond_create",
 	"_sys_lwcond_destroy",
 	"_sys_lwcond_queue_wait",
-
-		//TODO: Add remaining
+	"sys_semaphore_get_value",				// 114
+	"_sys_lwcond_signal",					// 115
+	"_sys_lwcond_signal_all",				// 116
+	"_sys_lwmutex_unlock2",					// 117
+	"sys_event_flag_clear",					// 118
+	"sys_time_get_rtc",						// 119
+	"sys_rwlock_create",					// 120
+	"sys_rwlock_destroy",					// 121
+	"sys_rwlock_rlock",						// 122
+	"sys_rwlock_tryrlock",					// 123
+	"sys_rwlock_runlock",					// 124
+	"sys_rwlock_wlock",						// 125
+	"sys_rwlock_trywlock",					// 126
+	"sys_rwlock_wunlock",					// 127
+	"sys_event_queue_create",				// 128
+	"sys_event_queue_destroy",				// 129
+	"sys_event_queue_receive",				// 130
+	"sys_event_queue_tryreceive",			// 131
+	"sys_event_flag_cancel",				// 132
+	"sys_event_queue_drain",				// 133
+	"sys_event_port_create",				// 134
+	"sys_event_port_destroy",				// 135
+	"sys_event_port_connect_local",			// 136
+	"sys_event_port_disconnect",			// 137
+	"sys_event_port_send",					// 138
+	"sys_event_flag_get",					// 139
+	"sys_event_port_connect_ipc",			// 140
+	"sys_timer_usleep",						// 141
+	"sys_timer_sleep",						// 142
+	"sys_time_set_timezone",				// 143
+	"sys_time_get_timezone",				// 144
+	"sys_time_get_current_time",			// 145
+	"sys_time_set_current_time",			// 146
+	"sys_time_get_timebase_frequency",		// 147
+	"_sys_rwlock_trywlock",					// 148
+	"sys_time_get_system_time",				// 149
+	"sys_raw_spu_create_interrupt_tag",		// 150
+	"sys_raw_spu_set_int_mask",				// 151
+	"sys_raw_spu_get_int_mask",				// 152
+	"sys_raw_spu_set_int_stat",				// 153
+	"sys_raw_spu_get_int_stat",				// 154
+	"_sys_spu_image_get_information",		// 155
+	"sys_spu_image_open",					// 156
+	"_sys_spu_image_import",				// 157
+	"_sys_spu_image_close",					// 158
+	"_sys_spu_image_get_segments",			// 159
+	"sys_raw_spu_create",					// 160
+	"sys_raw_spu_destroy",					// 161
+	"unk162",
+	"sys_raw_spu_read_puint_mb",			// 163
+	"unk164",
+	"sys_spu_thread_get_exit_status",		// 165
+	"sys_spu_thread_set_argument",			// 166
+	"sys_spu_thread_group_start_on_exit",	// 167
+	"unk168",
+	"sys_spu_initialize",					// 169
+	"sys_spu_thread_group_create",			// 170
+	"sys_spu_thread_group_destroy",			// 171
+	"sys_spu_thread_initialize",			// 172
+	"sys_spu_thread_group_start",			// 173
+	"sys_spu_thread_group_suspend",			// 174
+	"sys_spu_thread_group_resume",			// 175
+	"sys_spu_thread_group_yield",			// 176
+	"sys_spu_thread_group_terminate",		// 177
+	"sys_spu_thread_group_join",			// 178
+	"sys_spu_thread_group_set_priority",	// 179
+	"sys_spu_thread_group_get_priority",	// 180
+	"sys_spu_thread_write_ls",				// 181
+	"sys_spu_thread_read_ls",				// 182
+	"unk183",
+	"sys_spu_thread_write_snr",				// 184
+	"sys_spu_thread_group_connect_event",	// 185
+	"sys_spu_thread_group_disconnect_event", // 186
+	"sys_spu_thread_set_spu_cfg",			// 187
+	"sys_spu_thread_get_spu_cfg",			// 188
+	"unk189",
+	"sys_spu_thread_write_spu_mb",			// 190
+	"sys_spu_thread_connect_event",			// 191
+	"sys_spu_thread_disconnect_event",		// 192
+	"sys_spu_thread_bind_queue",			// 193
+	"sys_spu_thread_unbind_queue",			// 194
+	"unk195",
+	"sys_raw_spu_set_spu_cfg",				// 196
+	"sys_raw_spu_get_spu_cfg",				// 197
+	"sys_spu_thread_recover_page_fault",	// 198
+	"sys_raw_spu_recover_page_fault",		// 199
+	"unk200",
+	"console_putc",                         // 200
+	"console_getc",                         // 201
+	"event_create_port",                    // 202
+	"event_send_locally",                   // 203
+	"unk204",
+	"unk205",
+	"unk206",
+	"unk207",
+	"unk208",
+	"sys_pseudo_fs_read",                   // 209
+	"sys_pseudo_fs_write",                  // 210
+	"sys_pseudo_fs_append",                 // 211
+	"start_debug",                          // 212
+	"console_write",                        // 213
+	"sys_pseudo_fs_get_file_size",          // 214
+	"sys_dbg_mat_set_condition",            // 215
+	"sys_dbg_mat_get_condition",            // 216
+	"logical_console_getc",                 // 217
+	"logical_console_putc",                 // 218
+	"logical_console_flush",                // 219
+	"unk220",
+	"unk221",
+	"unk222",
+	"unk223",
+	"unk224",
+	"unk225",
+	"get_logical_partition_id",             // 226
+	"unk227",
+	"unk228",
+	"unk229",
+	"unk230",
+	"unk231",
+	"unk232",
+	"unk233",
+	"unk234",
+	"unk235",
+	"unk236",
+	"unk237",
+	"unk238",
+	"unk239",
+	"unk240",
+	"unk241",
+	"unk242",
+	"unk243",
+	"unk244",
+	"unk245",
+	"unk246",
+	"unk247",
+	"unk248",
+	"unk249",
+	"unk250",
+	"unk251",
+	"unk252",
+	"unk253",
+	"unk254",
+	"unk255",
+	"unk256",
+	"unk257",
+	"unk258",
+	"unk259",
+	"unk260",
+	"unk261",
+	"unk262",
+	"unk263",
+	"unk264",
+	"unk265",
+	"unk266",
+	"unk267",
+	"unk268",
+	"unk269",
+	"unk270",
+	"unk271",
+	"unk272",
+	"unk273",
+	"unk274",
+	"unk275",
+	"unk276",
+	"unk277",
+	"unk278",
+	"unk279",
+	"unk280",
+	"unk281",
+	"unk282",
+	"unk283",
+	"unk284",
+	"unk285",
+	"unk286",
+	"unk287",
+	"unk288",
+	"unk289",
+	"unk290",
+	"unk291",
+	"unk292",
+	"unk293",
+	"unk294",
+	"unk295",
+	"unk296",
+	"unk297",
+	"unk298",
+	"unk299",
+	"sys_vm_memory_map",                    // 300
+	"sys_vm_unmap",                         // 301
+	"sys_vm_append_memory",                 // 302
+	"sys_vm_return_memory",                 // 303
+	"sys_vm_lock",                          // 304
+	"sys_vm_unlock",                        // 305
+	"sys_vm_touch",                         // 306
+	"sys_vm_flush",                         // 307
+	"sys_vm_invalidate",                    // 308
+	"sys_vm_store",                         // 309
+	"sys_vm_sync",                          // 310
+	"sys_vm_test",                          // 311
+	"sys_vm_get_statistics",                // 312
+	"unk313",
+	"unk314",
+	"unk315",
+	"unk316",
+	"unk317",
+	"unk318",
+	"unk319",
+	"unk320",
+	"unk321",
+	"unk322",
+	"unk323",
+	"unk324",
+	"unk325",
+	"sys_mmapper_allocate_fixed_address",   // 326
+	"sys_mmapper_enable_page_fault_notification", // 327
+	"sys_mmapper_allocate_shared_memory_from_container_ext", // 328
+	"sys_mmapper_free_shared_memory",       // 329
+	"sys_mmapper_allocate_address",         // 330
+	"sys_mmapper_free_address",             // 331
+	"sys_mmapper_allocate_shared_memory",   // 332
+	"sys_mmapper_set_shared_memory_flag",   // 333
+	"sys_mmapper_map_shared_memory",        // 334
+	"sys_mmapper_unmap_shared_memory",      // 335
+	"sys_mmapper_change_address_access_right", // 336
+	"unk337",
+	"unk338",
+	"unk339",
+	"unk340",
+	"_sys_memory_container_create",         // 341
+	"sys_memory_container_destroy",         // 342
+	"sys_memory_container_get_size",        // 343
+	"sys_memory_budget_set",                // 344
+	"sys_memory_container_destroy_ext",     // 345
+	"unk346",
+	"sys_mmapper_map_mmio_area",            // 347
+	"sys_memory_allocate",                  // 348
+	"sys_memory_free",                      // 349
+	"sys_memory_allocate_from_container",   // 350
+	"sys_memory_get_page_attribute",        // 351
+	"sys_memory_get_user_memory_size",      // 352
 };
 
 std::string

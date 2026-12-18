@@ -11,7 +11,8 @@
 class Process {
 public:
 	constexpr static uint32_t kStackBase{ 0xD0000000 };
-	constexpr static uint32_t kPrxBase{ 0x10000000 };
+	constexpr static uint32_t kArgBase{ 0x10000000 };
+	constexpr static uint32_t kPrxBase{ 0x10001000 };
 
 	explicit Process(Emulator& emu) : mEmu(emu) { }
 

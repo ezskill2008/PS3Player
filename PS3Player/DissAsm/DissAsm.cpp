@@ -372,9 +372,8 @@ sprName(uint32_t spr) {
 }
 
 bool
-formatSimplified(const PPUThread& ppu, uint32_t pc, std::string& out) {
-	const InstField& f{ ppu.inst };
-	const InstData& d{ ppu.instData };
+formatSimplified(const PPUThread& ppu, const InstData& d, const InstField& f,
+	uint32_t pc, std::string& out) {
 
 	if (f.raw == 0x60000000) { out = "nop"; return true; }
 
@@ -579,7 +578,7 @@ getInstructionString(
 		return true;
 	}
 
-	if (formatSimplified(ppu, pc, out)) {
+	if (formatSimplified(ppu, data, inst, pc, out)) {
 		strncpy_s(str, LC_INSTRUCTION_LENGTH, out.c_str(), _TRUNCATE);
 		return true;
 	}
@@ -649,6 +648,28 @@ PPUDump(const PPUThread& ppu) {
 	for (uint32_t i{ 0 }; i < std::size(ppu.operands); ++i)
 		printf(" [%u]=%016" PRIX64, i, ppu.operands[i]);
 	printf("\n");
+
+	// ---- Instruction trace (oldest -> newest) --------------------------------
+	{
+		constexpr uint32_t mask{ PPUThread::kTraceSize - 1 };
+		const uint32_t count{ ppu.traceCount < PPUThread::kTraceSize
+			? ppu.traceCount
+			: PPUThread::kTraceSize };
+		const uint32_t first{ ppu.traceCount - count };
+
+		printf("\nTRACE (last %u instructions)\n", count);
+
+		for (uint32_t i{ 0 }; i < count; ++i) {
+			const PPUTraceEntry& e{ ppu.trace[(first + i) & mask] };
+
+			char str[LC_INSTRUCTION_LENGTH]{};
+			getInstructionString(InstField{ e.raw }, str, e.cia, ppu);
+
+			printf("%08X  %08X  %s%s\n",
+				e.cia, e.raw, str,
+				(i + 1 == count) ? "   <-- last" : "");
+		}
+	}
 
 	// ---- Special registers --------------------------------------------------------------
 	printf("\nLR       %016" PRIX64 "\n", r.lr);

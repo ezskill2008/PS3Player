@@ -148,6 +148,7 @@
     <ClCompile Include="DissAsm\DissAsm.cpp" />
     <ClCompile Include="Emu\Emu.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
     <ClCompile Include="LV2\Kernel\sys_memory.cpp" />
     <ClCompile Include="LV2\Kernel\sys_mutex.cpp" />
     <ClCompile Include="LV2\Kernel\sys_process.cpp" />
@@ -172,6 +173,7 @@
     <ClInclude Include="Emu\Tls.h" />
     <ClInclude Include="LV2\Kernel\SysTypes.h" />
     <ClInclude Include="LV2\Kernel\sys_cond.h" />
+    <ClInclude Include="LV2\Kernel\sys_dbg.h" />
     <ClInclude Include="LV2\Kernel\sys_memory.h" />
     <ClInclude Include="LV2\Kernel\sys_mutex.h" />
     <ClInclude Include="LV2\Kernel\sys_process.h" />

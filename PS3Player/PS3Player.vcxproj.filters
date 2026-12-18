@@ -75,6 +75,9 @@
     <ClCompile Include="DissAsm\AsmStrings.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Kernel\sys_dbg.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Core\GuestMem.h">
@@ -144,6 +147,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="DissAsm\AsmStrings.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_dbg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

@@ -6,7 +6,6 @@
 struct MemRange {
 	uint32_t start{ 0 };
 	uint64_t end{ 0 };
-	bool     exec{ false };
 };
 
 struct GuestMem {
@@ -37,8 +36,7 @@ struct GuestMem {
 
 	bool Map(
 		uint32_t addr,
-		uint32_t size,
-		bool exec) {
+		uint32_t size) {
 		if (!base) { printf("Map: Init() not called\n"); return false; }
 		if (size == 0) return true;
 
@@ -60,7 +58,7 @@ struct GuestMem {
 			return false;
 		}
 
-		ranges.push_back({ uint32_t(s), e, exec });
+		ranges.push_back({ uint32_t(s), e });
 		return true;
 	}
 
@@ -107,7 +105,6 @@ struct GuestMem {
 				updated.push_back({
 					r.start,
 					s,
-					r.exec
 					});
 			}
 
@@ -116,7 +113,6 @@ struct GuestMem {
 				updated.push_back({
 					uint32_t(e),
 					r.end,
-					r.exec
 					});
 			}
 		}
@@ -131,14 +127,6 @@ struct GuestMem {
 		const uint64_t end{ uint64_t(addr) + size };
 		for (const MemRange& r : ranges)
 			if (addr >= r.start && end <= r.end) return true;
-
-		return false;
-	}
-
-	bool IsExecutable(
-		uint32_t addr) const {
-		for (const MemRange& r : ranges)
-			if (addr >= r.start && addr < r.end) return r.exec;
 
 		return false;
 	}

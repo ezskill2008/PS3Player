@@ -17,7 +17,7 @@ encodeHleCall(uint32_t index) {
 
 bool
 ModuleList::Init() {
-	if (!(mMem.Map(kStubBase, kMaxStubCount * kStubSize, true)
+	if (!(mMem.Map(kStubBase, kMaxStubCount * kStubSize)
 		&& mStubAlloc.Initialize(mMem, kStubBase, kMaxStubCount * kStubSize))) {
 		printf("Failed to initialize stub allocator!\n");
 		return false;

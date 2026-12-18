@@ -5,6 +5,11 @@
 
 #include <bit>
 
+struct PPUTraceEntry {
+	uint32_t	cia{ 0 };
+	uint32_t	raw{ 0 };
+};
+
 struct PPURegisters {
 	uint64_t	gpr[32]{};
 	uint64_t	fpr[32]{};
@@ -22,6 +27,8 @@ struct PPURegisters {
 };
 
 typedef struct PPUThread {
+	constexpr static uint32_t kTraceSize{ 32 };
+
 	PPURegisters	reg{};
 	InstField		inst{};
 	InstData		instData{};
@@ -36,6 +43,8 @@ typedef struct PPUThread {
 	uint32_t		resAddr{ 0 };
 	uint64_t		resValue{ 0 };
 	bool			resValid{ false };
+	PPUTraceEntry	trace[kTraceSize]{};
+	uint32_t		traceCount{ 0 };
 } PPUThread;
 
 bool PPUCycle(

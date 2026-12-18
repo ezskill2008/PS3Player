@@ -43,7 +43,7 @@ _sys_init_tls_memory(
 	GuestMem& mem{ *thread.guestMem };
 	if (!mem.base) return CELL_EINVAL;
 
-	mem.Map(0, sizeof(uint64_t), false);
+	mem.Map(0, sizeof(uint64_t));
 
 	int res{ sys_memory_allocate(
 		thread,
@@ -80,7 +80,7 @@ _sys_load_tls(
 	uint32_t fileSize,
 	uint32_t alignment) {
 	if (!thread.guestMem) return CELL_EINVAL;
-	if (!(tls.guestAddr && memSize && fileSize && alignment)) return CELL_EINVAL;
+	if (!(tls.guestAddr && memSize && alignment)) return CELL_EINVAL;
 
 	const addr_t tlsAddr{ gTlsMemory.guestAddr + gTlsOffset };
 	uint8_t* memBase{ thread.guestMem->base };

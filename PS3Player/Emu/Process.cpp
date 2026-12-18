@@ -58,13 +58,30 @@ Process::LoadExecutable(
 
 	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
 
-	if (!mMemory.Map(kStackBase, mProcParams.primaryStackSize, false))
+	if (!mMemory.Map(kStackBase, mProcParams.primaryStackSize))
 		return false;
+
+	// layout: [argv0 ptr][0][envp terminator 0][0 aux terminator][string]
+	const char path[]{ "/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN" };
+
+	if (!mMemory.Map(kArgBase, 0x100))
+		return false;
+
+	const uint32_t strAddr{ kArgBase + 0x20 };
+	memcpy(mMemory.base + strAddr, path, sizeof(path));
+
+	mMemory.Write32(kArgBase + 0x00, strAddr);		// argv[0]
+	mMemory.Write32(kArgBase + 0x04, 0);			// argv terminator
+	mMemory.Write32(kArgBase + 0x08, 0);			// envp terminator
+	mMemory.Write32(kArgBase + 0x0C, 0);			// aux vector terminator
 
 	mPPU.threadPriority = mProcParams.primaryPrio;
 	mPPU.reg.pc = prg.opd.entryPc;
 	mPPU.reg.gpr[1] = (kStackBase + mProcParams.primaryStackSize - 0x200) & ~0xFull;
 	mPPU.reg.gpr[2] = prg.opd.toc;
+	mPPU.reg.gpr[3] = 1;						// argc
+	mPPU.reg.gpr[4] = kArgBase;					// argv
+	mPPU.reg.gpr[5] = kArgBase + 0x08;			// envp
 	mPPU.guestMem = &mMemory;
 
 	int r{ _sys_load_tls(mPPU,
@@ -176,7 +193,7 @@ Process::loadSegments(
 			if (p.filesz > p.memsz || end >= GuestMem::kSize)
 				return false;
 
-			if (!mMemory.Map(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz), (p.flags & PF_EXEC) != 0))
+			if (!mMemory.Map(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz)))
 				return false;
 
 			reader.SetPosition(p.offset);
