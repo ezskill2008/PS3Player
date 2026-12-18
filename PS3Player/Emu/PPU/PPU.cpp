@@ -374,10 +374,10 @@ bcctr(PPUThread& ppu) {
 void
 sc(PPUThread& ppu) {
 	DEFINE_OPS(lev);
-	
-	Syscall(ppu);
-	if (ppu.reg.gpr[3] == CELL_ENOSYS) {
-		printf("Syscall ENOSYS!\n");
+
+	if (!Syscall(ppu)) {
+		printf("Unimplemented syscall: %llu\n",
+			static_cast<unsigned long long>(ppu.reg.gpr[11]));
 		ppu.exitReq = 1;
 	}
 }

@@ -1,6 +1,7 @@
 #include <PS3Player/DissAsm/DissAsm.h>
 #include <PS3Player/DissAsm/AsmStrings.h>
 #include <PS3Player/Emu/PPU/PPU.h>
+#include <PS3Player/Emu/PPU/PPUFetch.h>
 #include <PS3Player/Emu/Module/Elf.h>
 
 #include <string>
@@ -629,6 +630,26 @@ PrintInstruction(
 
 	printf("%#010X ", ppu.reg.pc);
 	printf("%s\n", str);
+}
+
+void
+DumpRange(
+	const PPUThread& ppu, 
+	addr_t start, 
+	addr_t end) {
+	PPUThread copy{ ppu };
+
+	for (uint32_t pc{ start.guestAddr }; pc < end.guestAddr; pc += 4) {
+		copy.reg.pc = pc;
+		copy.cia = pc + 1;
+		
+		uint32_t raw{ ppu.guestMem->Read32(pc) };
+		copy.inst = raw;
+
+		DecodeInstruction(copy.inst, copy.instData);
+
+		PrintInstruction(copy);
+	}
 }
 
 void

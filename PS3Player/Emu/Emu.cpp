@@ -77,7 +77,10 @@ Emulator::BootIso(
 
 void
 Emulator::Run() {
+	DumpRange(mProcess->mPPU, 0x00BB3CF0, 0x00BB3CF0 + 256);
+
 	printf("EMU: Starting process!\n\n");
+
 
 	while (!GetAsyncKeyState(VK_ESCAPE)) {
 		if (!PPUCycle(mProcess->mPPU)) {

@@ -21,12 +21,9 @@ T readSyscallArg(PPUThread& thread, size_t index) {
 }
 
 template<typename T>
-uint64_t
-syscallReturn(T value)
-{
-    if constexpr (sizeof(T) < sizeof(uint64_t))
-        return static_cast<uint64_t>(
-            static_cast<std::make_unsigned_t<T>>(value));
+uint64_t syscallReturn(T value) {
+    if constexpr (std::is_signed_v<T> && sizeof(T) < sizeof(uint64_t))
+        return static_cast<uint64_t>(static_cast<int64_t>(value));
 
     return static_cast<uint64_t>(value);
 }
