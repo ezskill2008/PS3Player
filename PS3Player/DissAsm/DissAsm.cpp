@@ -1,4 +1,5 @@
 #include <PS3Player/DissAsm/DissAsm.h>
+#include <PS3Player/DissAsm/AsmStrings.h>
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/Module/Elf.h>
 
@@ -9,240 +10,6 @@
 #include <cstdio>
 #include <cstring>
 #include <cinttypes>
-
-constexpr static const char* gMnemonicStrs[]{
-	"none",
-
-	// ---- Primary opcodes (OPCD only, in opcode order) ----
-	"tdi",		// 2
-	"twi",		// 3
-	"mulli",	// 7
-	"subfic",	// 8
-	"cmpli",	// 10
-	"cmpi",		// 11
-	"addic",	// 12
-	"addicd",	// 13 (addic.)
-	"addi",		// 14
-	"addis",	// 15
-	"bc",		// 16 (bc/bca/bcl/bcla)
-	"sc",		// 17
-	"b",		// 18 (b/ba/bl/bla)
-	"rlwimi",	// 20
-	"rlwinm",	// 21
-	"rlwnm",	// 23
-	"ori",		// 24
-	"oris",		// 25
-	"xori",		// 26
-	"xoris",	// 27
-	"andi",		// 28 (andi.)
-	"andis",	// 29 (andis.)
-	"lwz",		// 32
-	"lwzu",		// 33
-	"lbz",		// 34
-	"lbzu",		// 35
-	"stw",		// 36
-	"stwu",		// 37
-	"stb",		// 38
-	"stbu",		// 39
-	"lhz",		// 40
-	"lhzu",		// 41
-	"lha",		// 42
-	"lhau",		// 43
-	"sth",		// 44
-	"sthu",		// 45
-	"lmw",		// 46
-	"stmw",		// 47
-	"lfs",		// 48
-	"lfsu",		// 49
-	"lfd",		// 50
-	"lfdu",		// 51
-	"stfs",		// 52
-	"stfsu",	// 53
-	"stfd",		// 54
-	"stfdu",	// 55
-	"ld",		// 58, XO 0
-	"ldu",		// 58, XO 1
-	"lwa",		// 58, XO 2
-	"std",		// 62, XO 0
-	"stdu",		// 62, XO 1
-
-	// ---- Opcode 19: CR ops / branch to register (XL-form) ----
-	"mcrf",
-	"bclr",		// bclr/bclrl
-	"crnor",
-	"crandc",
-	"crxor",
-	"crnand",
-	"crand",
-	"creqv",
-	"crorc",
-	"cror",
-	"bcctr",	// bcctr/bcctrl
-
-	// ---- Opcode 30: 64-bit rotates (MD/MDS-form) ----
-	"rldicl",
-	"rldicr",
-	"rldic",
-	"rldimi",
-	"rldcl",
-	"rldcr",
-
-	// ---- Opcode 31: compare / trap ----
-	"cmp",
-	"cmpl",
-	"tw",
-	"td",
-
-	// ---- Opcode 31: integer loads ----
-	"lbzx",
-	"lbzux",
-	"lhzx",
-	"lhzux",
-	"lhax",
-	"lhaux",
-	"lwzx",
-	"lwzux",
-	"lwax",
-	"lwaux",
-	"ldx",
-	"ldux",
-
-	// ---- Opcode 31: integer stores ----
-	"stbx",
-	"stbux",
-	"sthx",
-	"sthux",
-	"stwx",
-	"stwux",
-	"stdx",
-	"stdux",
-
-	// ---- Opcode 31: byte-reversed loads/stores ----
-	"lhbrx",
-	"lwbrx",
-	"sthbrx",
-	"stwbrx",
-
-	// ---- Opcode 31: move assist (string) ----
-	"lswi",
-	"lswx",
-	"stswi",
-	"stswx",
-
-	// ---- Opcode 31: arithmetic (XO-form, OE/Rc merged) ----
-	"add",
-	"addc",
-	"adde",
-	"addme",
-	"addze",
-	"subf",
-	"subfc",
-	"subfe",
-	"subfme",
-	"subfze",
-	"neg",
-	"mullw",
-	"mulld",
-	"mulhw",
-	"mulhwu",
-	"mulhd",
-	"mulhdu",
-	"divw",
-	"divwu",
-	"divd",
-	"divdu",
-
-	// ---- Opcode 31: logical ----
-	"and",
-	"andc",
-	"or",
-	"orc",
-	"xor",
-	"nand",
-	"nor",
-	"eqv",
-	"extsb",
-	"extsh",
-	"extsw",
-	"cntlzw",
-	"cntlzd",
-
-	// ---- Opcode 31: shifts ----
-	"slw",
-	"srw",
-	"sraw",
-	"srawi",
-	"sld",
-	"srd",
-	"srad",
-	"sradi",
-
-	// ---- Opcode 31: move to/from system registers ----
-	"mfspr",
-	"mtspr",
-	"mfcr",
-	"mtcrf",
-	"mfocrf",		// optional (ch. 5)
-	"mtocrf",		// optional (ch. 5)
-	"mcrxr",		// phased out (ch. 6)
-
-	// ---- Opcode 31: floating-point loads/stores (indexed) ----
-	"lfsx",
-	"lfsux",
-	"lfdx",
-	"lfdux",
-	"stfsx",
-	"stfsux",
-	"stfdx",
-	"stfdux",
-	"stfiwx",
-
-	// ---- Opcode 59: single-precision FP ----
-	"fdivs",
-	"fsubs",
-	"fadds",
-	"fsqrts",		// optional
-	"fres",			// optional
-	"fmuls",
-	"fmsubs",
-	"fmadds",
-	"fnmsubs",
-	"fnmadds",
-
-	// ---- Opcode 63: double-precision FP ----
-	"fcmpu",
-	"fcmpo",
-	"frsp",
-	"fctiw",
-	"fctiwz",
-	"fctid",
-	"fctidz",
-	"fcfid",
-	"fdiv",
-	"fsub",
-	"fadd",
-	"fsqrt",		// optional
-	"fsel",			// optional
-	"fmul",
-	"frsqrte",		// optional
-	"fmsub",
-	"fmadd",
-	"fnmsub",
-	"fnmadd",
-	"fmr",
-	"fneg",
-	"fabs",
-	"fnabs",
-
-	// ---- Opcode 63: FPSCR ----
-	"mffs",
-	"mcrfs",
-	"mtfsfi",
-	"mtfsf",
-	"mtfsb0",
-	"mtfsb1",
-	"HLE_CALL",
-};
 
 static std::string
 reg(char prefix, uint32_t n) {
@@ -316,13 +83,10 @@ formatOperand(InstOperand op, const InstField& f) {
 	case InstOperand::SPR:   return num(f.Spr());
 	case InstOperand::SR:    return num(f.sr.Get());
 	case InstOperand::LEV:   return num(f.lev.Get());
+	case InstOperand::TH:    return num(f.th.Get());
+	case InstOperand::TBR:   return num(f.Tbr());
 	default:                 return "?";
 	}
-}
-
-static std::string
-mnemonicName(InstMnemonic m) {
-	return std::string{ gMnemonicStrs[static_cast<uint32_t>(m)] };
 }
 
 // ---- Rc / OE suffix handling ---------------------------------------------------------
@@ -402,7 +166,7 @@ hasRc(InstMnemonic m) {
 // Mnemonic with the 'o' and '.' suffixes (e.g. "addco.")
 static std::string
 mnemonicFull(InstMnemonic m, const InstField& f) {
-	std::string s{ mnemonicName(m) };
+	std::string s{ GetMnemonicStr(static_cast<uint32_t>(m)) };
 
 	if (isAlwaysRecord(m)) {
 		if (s.empty() || s.back() != '.') s += '.';
@@ -469,7 +233,7 @@ formatMemory(const InstData& d, const InstField& f, std::string& out) {
 	const uint32_t ra{ f.ra.Get() };
 	const std::string base{ (!update && ra == 0) ? std::string{ "0" } : reg('R', ra) };
 
-	out = mnemonicName(d.mnemonic) + " " + reg(prefix, f.rd.Get()) + ", " + num(disp) + "(" + base + ")";
+	out = GetMnemonicStr(static_cast<uint32_t>(d.mnemonic)) + " " + reg(prefix, f.rd.Get()) + ", " + num(disp) + "(" + base + ")";
 	return true;
 }
 
@@ -608,7 +372,10 @@ sprName(uint32_t spr) {
 }
 
 bool
-formatSimplified(const InstData& d, const InstField& f, uint32_t pc, std::string& out) {
+formatSimplified(const PPUThread& ppu, uint32_t pc, std::string& out) {
+	const InstField& f{ ppu.inst };
+	const InstData& d{ ppu.instData };
+
 	if (f.raw == 0x60000000) { out = "nop"; return true; }
 
 	if (formatMemory(d, f, out)) return true;
@@ -674,7 +441,7 @@ formatSimplified(const InstData& d, const InstField& f, uint32_t pc, std::string
 		out = formatBranchReg(f, true);
 		return true;
 	case InstMnemonic::Sc:
-		out = f.lev.Get() == 0 ? std::string{ "sc" } : "sc " + num(f.lev.Get());
+		out = "sc " + GetSyscallStr(static_cast<uint32_t>(ppu.reg.gpr[11]));
 		return true;
 
 		// ---- CR logical ----
@@ -795,7 +562,8 @@ bool
 getInstructionString(
 	const InstField& inst,
 	char str[LC_INSTRUCTION_LENGTH],
-	uint32_t pc) {
+	uint32_t pc,
+	const PPUThread& ppu) {
 	InstData data{};
 	std::string out{};
 
@@ -811,7 +579,7 @@ getInstructionString(
 		return true;
 	}
 
-	if (formatSimplified(data, inst, pc, out)) {
+	if (formatSimplified(ppu, pc, out)) {
 		strncpy_s(str, LC_INSTRUCTION_LENGTH, out.c_str(), _TRUNCATE);
 		return true;
 	}
@@ -853,50 +621,15 @@ getInstructionString(
 
 void
 PrintInstruction(
-	uint32_t raw,
-	uint32_t pc) {
+	const PPUThread& ppu) {
 
-	InstField inst{ raw };
+	InstField inst{ ppu.inst.raw };
 
 	char str[LC_INSTRUCTION_LENGTH]{};
-	getInstructionString(inst, str, pc);
+	getInstructionString(inst, str, ppu.reg.pc, ppu);
 
-	printf("%#010X ", pc);
+	printf("%#010X ", ppu.reg.pc);
 	printf("%s\n", str);
-}
-
-bool
-OutputDissassemblyToStdOut(
-	const Elf64_Program& prg,
-	const GuestMem& mem,
-	const DissassemblyOptions& options) {
-	printf("\nDissAsm:\n");
-
-	uint32_t pc{ prg.opd.entryPc };
-
-	if (options.followThrough) {
-		printf("Follow through is not yet supported!");
-		return false;
-	}
-
-	for (uint32_t i{ 0 }; i < options.nonFollowOps; ++i) {
-		const uint32_t raw{ mem.Read32(pc) };
-
-		InstField inst{ raw };
-
-		char str[LC_INSTRUCTION_LENGTH]{};
-		getInstructionString(inst, str, pc);
-
-		if (options.includePc) {
-			printf("%#010x ", pc);
-		}
-
-		printf("%s\n", str);
-
-		pc += sizeof(uint32_t);
-	}
-
-	return true;
 }
 
 void
@@ -907,7 +640,7 @@ PPUDump(const PPUThread& ppu) {
 
 	// ---- Current instruction ---------------------------------------------------------
 	char disasm[LC_INSTRUCTION_LENGTH]{};
-	getInstructionString(ppu.inst, disasm, ppu.cia);
+	getInstructionString(ppu.inst, disasm, ppu.cia, ppu);
 
 	printf("CIA    %08X   PC %08X\n", ppu.cia, r.pc);
 	printf("INST   %08X   %s\n", ppu.inst.raw, disasm);
@@ -918,9 +651,10 @@ PPUDump(const PPUThread& ppu) {
 	printf("\n");
 
 	// ---- Special registers --------------------------------------------------------------
-	printf("\nLR     %016" PRIX64 "\n", r.lr);
-	printf("CTR    %016" PRIX64 "\n", r.ctr);
-	printf("VRSAVE %08X\n", r.vrsave);
+	printf("\nLR       %016" PRIX64 "\n", r.lr);
+	printf("CTR      %016" PRIX64 "\n", r.ctr);
+	printf("VRSAVE   %08X\n", r.vrsave);
+	printf("TIMEBASE %016" PRIX64 "\n", r.timeBase);
 
 	printf("XER    %016" PRIX64 "   SO=%u OV=%u CA=%u BC=%u\n",
 		r.xer,

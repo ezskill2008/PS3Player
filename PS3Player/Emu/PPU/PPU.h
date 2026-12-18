@@ -15,6 +15,7 @@ struct PPURegisters {
 	uint64_t	xer{ 0 };
 	uint32_t	vrsave{ 0 };
 	uint32_t	pc{ 0 };
+	uint64_t	timeBase{};
 
 	inline double GetFprDouble(int i) const { return std::bit_cast<double>(fpr[i]); }
 	inline void SetFprDouble(int i, double v) { fpr[i] = std::bit_cast<uint64_t>(v); }
@@ -31,6 +32,10 @@ typedef struct PPUThread {
 	uint32_t		threadPriority{};
 	uint32_t		exitReq{ 0 };
 	uint32_t		exitCode{ 0 };
+	uint32_t		memAccess{ 0 };
+	uint32_t		resAddr{ 0 };
+	uint64_t		resValue{ 0 };
+	bool			resValid{ false };
 } PPUThread;
 
 bool PPUCycle(

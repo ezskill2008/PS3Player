@@ -104,6 +104,9 @@ union InstField {
 	PpcBits<22, 31, uint32_t>	vcXo;    // VC-form (compares)
 	PpcBits<21, 21, bool>		vrc;     // VC-form record bit
 
+	// ---- Cache management ----------------------------------------------------
+	PpcBits<6, 10, uint32_t>	th;      // dcbt / dcbtst touch hint
+
 	InstField() = default;
 	constexpr InstField(uint32_t v) noexcept : raw{ v } {}
 
@@ -119,6 +122,11 @@ union InstField {
 	}
 
 	uint32_t Spr() const noexcept {
+		const uint32_t f{ sprRaw.Get() };
+		return ((f & 0x1F) << 5) | (f >> 5);
+	}
+
+	uint32_t Tbr() const noexcept {
 		const uint32_t f{ sprRaw.Get() };
 		return ((f & 0x1F) << 5) | (f >> 5);
 	}
@@ -368,6 +376,38 @@ enum class InstMnemonic {
 	Mtfsb0,
 	Mtfsb1,
 
+	// ---- Opcode 31: memory sync ----
+	Sync,
+	Isync,
+
+	// ---- Opcode 31: atomic update (load and reserve / store conditional) ----
+	Lwarx,
+	Ldarx,
+	Stwcx,		// stwcx. (Rc always 1)
+	Stdcx,		// stdcx. (Rc always 1)
+
+	// ---- Opcode 31: cache management ----
+	Dcbf,
+	Dcbst,
+	Dcbt,
+	Dcbtst,
+	Dcbz,
+	Icbi,
+
+	// ---- Opcode 31: external control ----
+	Eciwx,
+	Ecowx,
+
+	// ---- Opcode 31: time base (XFX-form) ----
+	Mftb,
+
+	// ---- Opcode 31: I/O synchronization ----
+	Eieio,
+
+	// ---- Opcode 63: optional floating-point ----
+	Fre,
+	Frsqrtes,
+
 	HLE_CALL,
 	Count,
 };
@@ -384,7 +424,7 @@ enum class InstOperand : uint8_t {
 	// Branch / CR
 	BO, BI, BH, BD, LI, CRFD, CRFS, CRBD, CRBA, CRBB, CRM, FM,
 	// Misc
-	L, TO, SPR, SR, LEV,
+	L, TO, SPR, SR, LEV, TH, TBR
 };
 
 struct InstData {

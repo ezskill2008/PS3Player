@@ -1,5 +1,5 @@
 #pragma once
-#include <PS3Player/LV2/Kernel/Syscall.h>
+#include <PS3Player/LV2/Kernel/SysTypes.h>
 
 #define SYS_MEMORY_PAGE_SIZE_64K	0x200
 #define SYS_MEMORY_PAGE_SIZE_1M		0x400

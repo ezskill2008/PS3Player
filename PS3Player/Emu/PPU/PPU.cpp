@@ -51,13 +51,32 @@ mask64(uint64_t mb, uint64_t me) {
 	return (mb <= me) ? (begin & end) : (begin | end);
 }
 }
-
 namespace cr {
 inline void
 setCRField(PPUThread& ppu, uint32_t field, uint8_t bits) {
 	const uint32_t shift{ (7 - field) * 4 };
 	ppu.reg.cr = (ppu.reg.cr & ~(0xFu << shift))
 		| (static_cast<uint32_t>(bits & 0xF) << shift);
+}
+
+inline uint8_t
+getCRField(const PPUThread& ppu, uint32_t field) {
+	const uint32_t shift{ (7 - field) * 4 };
+	return static_cast<uint8_t>((ppu.reg.cr >> shift) & 0xF);
+}
+
+inline bool
+getCRBit(const PPUThread& ppu, uint32_t bit) {
+	return ((ppu.reg.cr >> (31 - bit)) & 1u) != 0;
+}
+
+inline void
+setCRBit(PPUThread& ppu, uint32_t bit, bool value) {
+	const uint32_t shift{ 31 - bit };
+	const uint32_t mask{ 1u << shift };
+
+	ppu.reg.cr = (ppu.reg.cr & ~mask)
+		| (static_cast<uint32_t>(value) << shift);
 }
 
 inline void
@@ -88,6 +107,39 @@ updateRc(PPUThread& ppu, uint64_t r) {
 	}
 }
 }
+namespace trap {
+inline bool
+check32(uint8_t to, uint32_t a, uint32_t b) {
+	const int32_t sa{ std::bit_cast<int32_t>(a) };
+	const int32_t sb{ std::bit_cast<int32_t>(b) };
+
+	return
+		((to & 0x10) && sa < sb) ||
+		((to & 0x08) && sa > sb) ||
+		((to & 0x04) && a == b) ||
+		((to & 0x02) && a < b) ||
+		((to & 0x01) && a > b);
+}
+
+inline bool
+check64(uint8_t to, uint64_t a, uint64_t b) {
+	const int64_t sa{ std::bit_cast<int64_t>(a) };
+	const int64_t sb{ std::bit_cast<int64_t>(b) };
+
+	return
+		((to & 0x10) && sa < sb) ||
+		((to & 0x08) && sa > sb) ||
+		((to & 0x04) && a == b) ||
+		((to & 0x02) && a < b) ||
+		((to & 0x01) && a > b);
+}
+
+// Connect this to PPU's synchronous Program exception handling.
+void
+raiseProgramTrap(PPUThread& ppu) {
+}
+}
+
 namespace xer {
 inline void
 setCA(PPUThread& ppu, bool ca) {
@@ -134,6 +186,106 @@ addExtended(PPUThread& ppu, uint64_t rd, uint64_t x, uint64_t y, uint8_t cin) {
 	xer::setCA(ppu, cout != 0);
 	finishXo(ppu, static_cast<int64_t>(r), (((x ^ r) & (y ^ r)) >> 63) != 0);
 }
+}
+
+namespace atomic {
+#pragma region load and reserve / store conditional
+// EA = (RA|0) + RB. Misaligned reservation accesses raise an alignment interrupt on
+// hardware, so stop the emulator here.
+inline bool
+calcEa(PPUThread& ppu, uint64_t ra, uint64_t rb, uint32_t size, uint32_t& ea) {
+	const uint64_t b{ ra == 0 ? 0 : ppu.reg.gpr[ra] };
+	ea = static_cast<uint32_t>(b + ppu.reg.gpr[rb]);
+
+	if (ea & (size - 1)) {
+		printf("Misaligned reservation access at 0x%08X (CIA 0x%08X)\n", ea, ppu.cia);
+		ppu.exitReq = 1;
+		return false;
+	}
+
+	return true;
+}
+
+// CR0 = 0b00 || success || XER[SO]
+inline void
+setCR0(PPUThread& ppu, bool success) {
+	uint8_t bits{ 0 };
+	if (success) bits |= CR_EQ;
+	if (ppu.reg.xer & XER_SO) bits |= CR_SO;
+
+	cr::setCRField(ppu, 0, bits);
+}
+
+void
+lwarx(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	uint32_t ea{ 0 };
+	if (!calcEa(ppu, ra, rb, 4, ea)) return;
+
+	const uint32_t v{ ppu.guestMem->Read32(ea) };
+
+	ppu.resAddr = ea;
+	ppu.resValue = v;
+	ppu.resValid = true;
+	ppu.reg.gpr[rd] = v;
+}
+
+void
+ldarx(PPUThread& ppu) {
+	DEFINE_OPS(rd, ra, rb);
+	uint32_t ea{ 0 };
+	if (!calcEa(ppu, ra, rb, 8, ea)) return;
+
+	const uint64_t v{ ppu.guestMem->Read64(ea) };
+
+	ppu.resAddr = ea;
+	ppu.resValue = v;
+	ppu.resValid = true;
+	ppu.reg.gpr[rd] = v;
+}
+
+void
+stwcx(PPUThread& ppu) {
+	DEFINE_OPS(rs, ra, rb);
+	uint32_t ea{ 0 };
+	if (!calcEa(ppu, ra, rb, 4, ea)) return;
+
+	bool success{ false };
+
+	if (ppu.resValid && ppu.resAddr == ea) {
+		// Guest memory is stored big endian, so swap the values to host layout and
+		// let the host do an atomic compare-exchange against the value lwarx saw.
+		volatile long* p{ reinterpret_cast<volatile long*>(ppu.guestMem->base + ea) };
+		const long expected{ static_cast<long>(_byteswap_ulong(static_cast<uint32_t>(ppu.resValue))) };
+		const long desired{ static_cast<long>(_byteswap_ulong(static_cast<uint32_t>(ppu.reg.gpr[rs]))) };
+
+		success = _InterlockedCompareExchange(p, desired, expected) == expected;
+	}
+
+	ppu.resValid = false;	// the reservation is always lost, hit or miss
+	setCR0(ppu, success);
+}
+
+void
+stdcx(PPUThread& ppu) {
+	DEFINE_OPS(rs, ra, rb);
+	uint32_t ea{ 0 };
+	if (!calcEa(ppu, ra, rb, 8, ea)) return;
+
+	bool success{ false };
+
+	if (ppu.resValid && ppu.resAddr == ea) {
+		volatile int64_t* p{ reinterpret_cast<volatile int64_t*>(ppu.guestMem->base + ea) };
+		const int64_t expected{ static_cast<int64_t>(_byteswap_uint64(ppu.resValue)) };
+		const int64_t desired{ static_cast<int64_t>(_byteswap_uint64(ppu.reg.gpr[rs])) };
+
+		success = _InterlockedCompareExchange64(p, desired, expected) == expected;
+	}
+
+	ppu.resValid = false;
+	setCR0(ppu, success);
+}
+#pragma endregion
 }
 
 namespace branch {
@@ -231,6 +383,107 @@ sc(PPUThread& ppu) {
 }
 
 #pragma endregion
+#pragma region condition register logical instructions
+
+void
+crand(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a && b);
+}
+
+void
+crandc(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a && !b);
+}
+
+void
+creqv(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a ^ b));
+}
+
+void
+crnand(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a && b));
+}
+
+void
+crnor(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a || b));
+}
+
+void
+cror(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a || b);
+}
+
+void
+crorc(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a || !b);
+}
+
+void
+crxor(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a ^ b);
+}
+
+void
+crmove(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a);
+}
+
+void
+crnot(PPUThread& ppu) {
+	DEFINE_OPS(bt, ba, bb);
+
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
+
+	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !a);
+}
+
+#pragma endregion
 }
 
 namespace fixedp {
@@ -242,6 +495,8 @@ lbz(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
 }
 
@@ -251,6 +506,8 @@ lbzu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -262,6 +519,8 @@ lbzx(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+	
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
 }
@@ -272,6 +531,8 @@ lbzux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -284,6 +545,8 @@ lhz(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
 }
 
@@ -293,6 +556,8 @@ lhzu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+	
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -305,6 +570,8 @@ lhzx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
 }
 
@@ -314,6 +581,8 @@ lhzux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -326,6 +595,8 @@ lha(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
 		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
 		)));
@@ -337,6 +608,8 @@ lhau(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
 		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
@@ -351,6 +624,8 @@ lhax(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
 		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
 		)));
@@ -362,6 +637,8 @@ lhaux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
 		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
@@ -376,6 +653,8 @@ lwz(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
 }
 
@@ -385,6 +664,8 @@ lwzu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -397,6 +678,8 @@ lwzx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
 }
 
@@ -406,6 +689,8 @@ lwzux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
 	gpr[ra] = ea;
@@ -417,6 +702,8 @@ lwa(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
 		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
@@ -430,6 +717,8 @@ lwax(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
+
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
 		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
 		)));
@@ -441,6 +730,8 @@ lwaux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
 		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
@@ -455,6 +746,8 @@ ld(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
+
 	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
 }
 
@@ -464,6 +757,8 @@ ldu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
 
 	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
 	gpr[ra] = ea;
@@ -476,6 +771,8 @@ ldx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
+
 	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
 }
 
@@ -485,6 +782,8 @@ ldux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
 
 	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
 	gpr[ra] = ea;
@@ -499,6 +798,8 @@ stb(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
 }
 
@@ -508,6 +809,8 @@ stbu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -520,6 +823,8 @@ stbx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
 }
 
@@ -529,6 +834,8 @@ stbux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint8_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -541,6 +848,8 @@ sth(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
 }
 
@@ -550,6 +859,8 @@ sthu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
+	
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -562,6 +873,8 @@ sthx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
 }
 
@@ -571,6 +884,8 @@ sthux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint16_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -583,6 +898,8 @@ stw(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
 }
 
@@ -592,6 +909,8 @@ stwu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -604,6 +923,8 @@ stwx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
 }
 
@@ -613,6 +934,8 @@ stwux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint32_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
 	gpr[ra] = ea;
@@ -625,6 +948,8 @@ std(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
 }
 
@@ -634,6 +959,8 @@ stdu(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
+
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
 	gpr[ra] = ea;
@@ -647,6 +974,8 @@ stdx(PPUThread& ppu) {
 	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
 
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
+
 	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
 }
 
@@ -656,6 +985,8 @@ stdux(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
 	const uint64_t b{ gpr[ra] };
 	const uint64_t ea{ b + gpr[rb] };
+	
+	if (!ppu.guestMem->IsMapped(static_cast<uint32_t>(ea), sizeof(uint64_t))) ppu.memAccess = 1;
 
 	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
 	gpr[ra] = ea;
@@ -704,6 +1035,56 @@ stwbrx(PPUThread& ppu) {
 	const uint64_t ea{ b + gpr[rb] };
 
 	ppu.guestMem->Write32(static_cast<uint32_t>(ea), _byteswap_ulong(static_cast<uint32_t>(gpr[rd])));
+}
+
+#pragma endregion
+#pragma region fixed point load/store multiple
+void
+lmw(PPUThread& ppu) {
+	DEFINE_OPS(rt, ra, simm);
+
+	auto& gpr{ ppu.reg.gpr };
+	auto& mem{ ppu.guestMem };
+
+	// Calculate effective address before modifying any GPRs.
+	uint64_t ea{
+		(ra ? gpr[ra] : 0) +
+		static_cast<int64_t>(simm)
+	};
+
+	// Word-aligned access required.
+	if (ea & 3)
+		return; // Replace with alignment exception.
+
+	for (uint32_t r{ static_cast<uint32_t>(rt) }; r < 32; ++r, ea += 4) {
+		if (!mem->IsMapped(static_cast<uint32_t>(ea), 4))
+			return; // Replace with data storage exception.
+
+		gpr[r] = mem->Read32(static_cast<uint32_t>(ea));
+	}
+}
+
+void
+stmw(PPUThread& ppu) {
+	DEFINE_OPS(rs, ra, simm);
+
+	const auto& gpr{ ppu.reg.gpr };
+	auto& mem{ ppu.guestMem };
+
+	uint64_t ea{
+		(ra ? gpr[ra] : 0) +
+		static_cast<int64_t>(simm)
+	};
+
+	if (ea & 3)
+		return; // Replace with alignment exception.
+
+	for (uint32_t r{ static_cast<uint32_t>(rs) }; r < 32; ++r, ea += 4) {
+		if (!mem->IsMapped(static_cast<uint32_t>(ea), 4))
+			return; // Replace with data storage exception.
+
+		mem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[r]));
+	}
 }
 
 #pragma endregion
@@ -1322,6 +1703,65 @@ popcntb(PPUThread& ppu) {
 }
 
 #pragma endregion
+#pragma region fixed point trap
+void
+tw(PPUThread& ppu) {
+	DEFINE_OPS(to, ra, rb);
+
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
+	const uint32_t b{ static_cast<uint32_t>(gpr[rb]) };
+
+	if (trap::check32(static_cast<uint8_t>(to), a, b)) {
+		trap::raiseProgramTrap(ppu);
+	}
+}
+
+void
+twi(PPUThread& ppu) {
+	DEFINE_OPS(to, ra, simm);
+
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
+	const uint32_t b{ static_cast<uint32_t>(simm) };
+
+	if (trap::check32(static_cast<uint8_t>(to), a, b)) {
+		trap::raiseProgramTrap(ppu);
+	}
+}
+
+void
+td(PPUThread& ppu) {
+	DEFINE_OPS(to, ra, rb);
+
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint64_t a{ gpr[ra] };
+	const uint64_t b{ gpr[rb] };
+
+	if (trap::check64(static_cast<uint8_t>(to), a, b)) {
+		trap::raiseProgramTrap(ppu);
+	}
+}
+
+void
+tdi(PPUThread& ppu) {
+	DEFINE_OPS(to, ra, simm);
+
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint64_t a{ gpr[ra] };
+	const uint64_t b{ static_cast<uint64_t>(
+		static_cast<int64_t>(simm)
+	) };
+
+	if (trap::check64(static_cast<uint8_t>(to), a, b)) {
+		trap::raiseProgramTrap(ppu);
+	}
+}
+#pragma endregion
 #pragma region fixed point rotate and shift
 void
 rlwinm(PPUThread& ppu) {
@@ -1428,6 +1868,222 @@ rldcr(PPUThread& ppu) {
 	cr::updateRc(ppu, r);
 }
 
+void
+slw(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x3F) };
+	const uint32_t source{ static_cast<uint32_t>(gpr[rs]) };
+
+	const uint32_t result{
+		(shift & 0x20)
+			? 0
+			: static_cast<uint32_t>(source << shift)
+	};
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, result);
+}
+
+void
+srw(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x3F) };
+	const uint32_t source{ static_cast<uint32_t>(gpr[rs]) };
+
+	const uint32_t result{
+		(shift & 0x20)
+			? 0
+			: source >> shift
+	};
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, result);
+}
+
+void
+sld(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x7F) };
+	const uint64_t source{ gpr[rs] };
+
+	const uint64_t result{
+		(shift & 0x40)
+			? 0
+			: source << shift
+	};
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, result);
+}
+
+void
+srd(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x7F) };
+	const uint64_t source{ gpr[rs] };
+
+	const uint64_t result{
+		(shift & 0x40)
+			? 0
+			: source >> shift
+	};
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, result);
+}
+
+void
+sraw(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x3F) };
+	const uint32_t source{ static_cast<uint32_t>(gpr[rs]) };
+	const int32_t signedSource{ static_cast<int32_t>(source) };
+
+	const bool negative{ signedSource < 0 };
+
+	uint32_t result{};
+	bool carry{};
+
+	if (shift == 0) {
+		result = source;
+	}
+	else if (shift < 32) {
+		const uint32_t mask{ (1u << shift) - 1 };
+
+		carry = negative && ((source & mask) != 0);
+		result = static_cast<uint32_t>(signedSource >> shift);
+	}
+	else {
+		carry = negative && ((source & 0x7FFFFFFFu) != 0);
+		result = negative ? 0xFFFFFFFFu : 0;
+	}
+
+	xer::setCA(ppu, carry);
+
+	const int64_t extendedResult{
+		static_cast<int64_t>(static_cast<int32_t>(result))
+	};
+
+	gpr[ra] = static_cast<uint64_t>(extendedResult);
+
+	cr::updateRc(ppu, gpr[ra]);
+}
+
+void
+srawi(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, sh);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(sh) & 0x1F };
+	const uint32_t source{ static_cast<uint32_t>(gpr[rs]) };
+	const int32_t signedSource{ static_cast<int32_t>(source) };
+
+	const bool negative{ signedSource < 0 };
+
+	uint32_t result{};
+	bool carry{};
+
+	if (shift == 0) {
+		result = source;
+	}
+	else {
+		const uint32_t mask{ (1u << shift) - 1 };
+
+		carry = negative && ((source & mask) != 0);
+		result = static_cast<uint32_t>(signedSource >> shift);
+	}
+
+	xer::setCA(ppu, carry);
+
+	const int64_t extendedResult{
+		static_cast<int64_t>(static_cast<int32_t>(result))
+	};
+
+	gpr[ra] = static_cast<uint64_t>(extendedResult);
+
+	cr::updateRc(ppu, gpr[ra]);
+}
+
+void
+srad(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, rb);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(gpr[rb] & 0x7F) };
+	const uint64_t source{ gpr[rs] };
+	const int64_t signedSource{ static_cast<int64_t>(source) };
+
+	const bool negative{ signedSource < 0 };
+
+	uint64_t result{};
+	bool carry{};
+
+	if (shift == 0) {
+		result = source;
+	}
+	else if (shift < 64) {
+		const uint64_t mask{ (1ull << shift) - 1 };
+
+		carry = negative && ((source & mask) != 0);
+		result = static_cast<uint64_t>(signedSource >> shift);
+	}
+	else {
+		carry = negative && (source != 0x8000000000000000ull);
+		result = negative ? UINT64_MAX : 0;
+	}
+
+	xer::setCA(ppu, carry);
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, gpr[ra]);
+}
+
+void
+sradi(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs, sh);
+	auto& gpr{ ppu.reg.gpr };
+
+	const uint32_t shift{ static_cast<uint32_t>(sh) & 0x3F };
+	const uint64_t source{ gpr[rs] };
+	const int64_t signedSource{ static_cast<int64_t>(source) };
+
+	const bool negative{ signedSource < 0 };
+
+	uint64_t result{};
+	bool carry{};
+
+	if (shift == 0) {
+		result = source;
+	}
+	else {
+		const uint64_t mask{ (1ull << shift) - 1 };
+
+		carry = negative && ((source & mask) != 0);
+		result = static_cast<uint64_t>(signedSource >> shift);
+	}
+
+	xer::setCA(ppu, carry);
+
+	gpr[ra] = result;
+
+	cr::updateRc(ppu, gpr[ra]);
+}
+
 #pragma endregion
 #pragma region move to/from system registers
 void
@@ -1487,10 +2143,44 @@ mfcr(PPUThread& ppu) {
 #pragma endregion
 }
 
+namespace memory {
+void//TODO: Not correct?
+sync(PPUThread& ppu) {
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+
+void//TODO: Not correct?
+isync(PPUThread& ppu) {
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+}
+
+namespace misc {
+void
+mftb(PPUThread& ppu) {
+	DEFINE_OPS(rt, tbr);
+
+	const uint64_t tb{ ppu.reg.timeBase };
+
+	switch (tbr) {
+	case 268: // TBL
+		ppu.reg.gpr[rt] = static_cast<uint32_t>(tb);
+		break;
+	case 269: // TBU
+		ppu.reg.gpr[rt] = static_cast<uint32_t>(tb >> 32);
+		break;
+	default:
+		// Invalid or unsupported TBR.
+		ppu.reg.gpr[rt] = 0;
+		break;
+	}
+}
+}
+
 constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]{
 	nullptr,	//0
-	nullptr,	//1
-	nullptr,	//2
+	fixedp::tdi,	//1
+	fixedp::twi,	//2
 	fixedp::mulli,	//3
 	fixedp::subfic,	//4
 	fixedp::cmpli,	//5
@@ -1525,8 +2215,8 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	fixedp::lhau,	//34
 	fixedp::sth,	//35
 	fixedp::sthu,	//36
-	nullptr,	//37
-	nullptr,	//38
+	fixedp::lmw,	//37
+	fixedp::stmw,	//38
 	nullptr,	//39
 	nullptr,	//40
 	nullptr,	//41
@@ -1542,14 +2232,14 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	fixedp::stdu,	//51
 	nullptr,	//52
 	branch::bclr,	//53
-	nullptr,	//54
-	nullptr,	//55
-	nullptr,	//56
-	nullptr,	//57
-	nullptr,	//58
-	nullptr,	//59
-	nullptr,	//60
-	nullptr,	//61
+	branch::crnor,	//54
+	branch::crandc,	//55
+	branch::crxor,	//56
+	branch::crnand,	//57
+	branch::crand,	//58
+	branch::creqv,	//59
+	branch::crorc,	//60
+	branch::cror,	//61
 	branch::bcctr,	//62
 	fixedp::rldicl,	//63
 	fixedp::rldicr,	//64
@@ -1559,8 +2249,8 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	fixedp::rldcr,	//68
 	fixedp::cmp,	//69
 	fixedp::cmpl,	//70
-	nullptr,	//71
-	nullptr,	//72
+	fixedp::tw,	//71
+	fixedp::td,	//72
 	fixedp::lbzx,	//73
 	fixedp::lbzux,	//74
 	fixedp::lhzx,	//75
@@ -1623,14 +2313,14 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	fixedp::extsw,	//132
 	fixedp::cntlzw,	//133
 	fixedp::cntlzd,	//134
-	nullptr,	//135
-	nullptr,	//136
-	nullptr,	//137
-	nullptr,	//138
-	nullptr,	//139
-	nullptr,	//140
-	nullptr,	//141
-	nullptr,	//142
+	fixedp::slw,	//135
+	fixedp::srw,	//136
+	fixedp::sraw,	//137
+	fixedp::srawi,	//138
+	fixedp::sld,	//139
+	fixedp::srd,	//140
+	fixedp::srad,	//141
+	fixedp::sradi,	//142
 	fixedp::mfspr,	//143
 	fixedp::mtspr,	//144
 	fixedp::mfcr,	//145
@@ -1686,7 +2376,25 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	nullptr,	//195
 	nullptr,	//196
 	nullptr,	//197
-	nullptr,	//198
+	memory::sync,	//198
+	memory::isync,	//199
+	atomic::lwarx,	//200
+	atomic::ldarx,	//201
+	atomic::stwcx,	//202
+	atomic::stdcx,	//203
+	nullptr,	//204
+	nullptr,	//205
+	nullptr,	//206
+	nullptr,	//207
+	nullptr,	//208
+	nullptr,	//209
+	nullptr,	//210
+	nullptr,	//211
+	misc::mftb,		//212
+	nullptr,	//213
+	nullptr,	//214
+	nullptr,	//215
+	nullptr,	//216
 };
 
 static_assert(static_cast<size_t>(InstMnemonic::Count) == _countof(insts));
@@ -1701,7 +2409,7 @@ PPUCycle(
 	const uint32_t hleIndex{ ppu.inst.raw & 0x03FFFFFF };
 
 #if 1
-	PrintInstruction(ppu.inst.raw, ppu.cia);
+	PrintInstruction(ppu);
 #endif
 
 	ppu.reg.pc = ppu.cia + 4;
@@ -1724,8 +2432,9 @@ PPUCycle(
 	}
 
 	op(ppu);
+	++ppu.reg.timeBase;
 
-	if (ppu.exitReq) return false;
+	if (ppu.exitReq || ppu.memAccess) return false;
 
 	return true;
 }

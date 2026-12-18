@@ -69,6 +69,8 @@ fetchOperand(PPUThread& ppu, uint32_t index) {
 	case InstOperand::SPR:   out = f.Spr(); break;
 	case InstOperand::SR:    out = f.sr.Get(); break;
 	case InstOperand::LEV:   out = f.lev.Get(); break;
+	case InstOperand::TH:    out = f.th.Get(); break;
+	case InstOperand::TBR:   out = f.Tbr(); break;
 
 	default:                 out = 0; break;
 	}

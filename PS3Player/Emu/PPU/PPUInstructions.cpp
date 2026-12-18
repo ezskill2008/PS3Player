@@ -26,6 +26,7 @@ constexpr static xoDefinition gOpCode13Defs[]{
 	{ 16,  { InstMnemonic::Bclr,   { InstOperand::BO, InstOperand::BI, InstOperand::BH } } },		//bclr BO,BI,BH (LK=0/1)
 	{ 33,  { InstMnemonic::Crnor,  { InstOperand::CRBD, InstOperand::CRBA, InstOperand::CRBB } } },	//crnor BT,BA,BB
 	{ 129, { InstMnemonic::Crandc, { InstOperand::CRBD, InstOperand::CRBA, InstOperand::CRBB } } },	//crandc BT,BA,BB
+	{ 150, { InstMnemonic::Isync, {  } } },															//isync
 	{ 193, { InstMnemonic::Crxor,  { InstOperand::CRBD, InstOperand::CRBA, InstOperand::CRBB } } },	//crxor BT,BA,BB
 	{ 225, { InstMnemonic::Crnand, { InstOperand::CRBD, InstOperand::CRBA, InstOperand::CRBB } } },	//crnand BT,BA,BB
 	{ 257, { InstMnemonic::Crand,  { InstOperand::CRBD, InstOperand::CRBA, InstOperand::CRBB } } },	//crand BT,BA,BB
@@ -158,6 +159,7 @@ constexpr static xoDefinition gOpCode1FDefs[]{
 	{ 512, { InstMnemonic::Mcrxr,  { InstOperand::CRFD } } },													//mcrxr BF
 	{ 535, { InstMnemonic::Lfsx,   { InstOperand::FRD, InstOperand::RA0, InstOperand::RB } } },					//lfsx
 	{ 567, { InstMnemonic::Lfsux,  { InstOperand::FRD, InstOperand::RA, InstOperand::RB } } },					//lfsux
+	{ 598, { InstMnemonic::Sync,   { } } },																		//sync
 	{ 599, { InstMnemonic::Lfdx,   { InstOperand::FRD, InstOperand::RA0, InstOperand::RB } } },					//lfdx
 	{ 631, { InstMnemonic::Lfdux,  { InstOperand::FRD, InstOperand::RA, InstOperand::RB } } },					//lfdux
 	{ 663, { InstMnemonic::Stfsx,  { InstOperand::FRS, InstOperand::RA0, InstOperand::RB } } },					//stfsx
@@ -165,6 +167,20 @@ constexpr static xoDefinition gOpCode1FDefs[]{
 	{ 727, { InstMnemonic::Stfdx,  { InstOperand::FRS, InstOperand::RA0, InstOperand::RB } } },					//stfdx
 	{ 759, { InstMnemonic::Stfdux, { InstOperand::FRS, InstOperand::RA, InstOperand::RB } } },					//stfdux
 	{ 983, { InstMnemonic::Stfiwx, { InstOperand::FRS, InstOperand::RA0, InstOperand::RB } } },					//stfiwx
+	{ 20,  { InstMnemonic::Lwarx,  { InstOperand::RD, InstOperand::RA0, InstOperand::RB } } },					//lwarx
+	{ 84,  { InstMnemonic::Ldarx,  { InstOperand::RD, InstOperand::RA0, InstOperand::RB } } },					//ldarx
+	{ 150, { InstMnemonic::Stwcx,  { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//stwcx.
+	{ 214, { InstMnemonic::Stdcx,  { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//stdcx.
+	{ 86,  { InstMnemonic::Dcbf,   { InstOperand::RA0, InstOperand::RB } } },										//dcbf RA,RB
+	{ 54,  { InstMnemonic::Dcbst,  { InstOperand::RA0, InstOperand::RB } } },										//dcbst RA,RB
+	{ 278, { InstMnemonic::Dcbt,   { InstOperand::RA0, InstOperand::RB, InstOperand::TH } } },						//dcbt RA,RB,TH
+	{ 246, { InstMnemonic::Dcbtst, { InstOperand::RA0, InstOperand::RB, InstOperand::TH } } },					//dcbtst RA,RB,TH
+	{ 1014,{ InstMnemonic::Dcbz,   { InstOperand::RA0, InstOperand::RB } } },										//dcbz RA,RB
+	{ 982, { InstMnemonic::Icbi,   { InstOperand::RA0, InstOperand::RB } } },										//icbi RA,RB
+	{ 310, { InstMnemonic::Eciwx,  { InstOperand::RD, InstOperand::RA0, InstOperand::RB } } },					//eciwx RT,RA,RB
+	{ 438, { InstMnemonic::Ecowx,  { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//ecowx RS,RA,RB
+	{ 371, { InstMnemonic::Mftb,   { InstOperand::RD, InstOperand::TBR } } },										//mftb RT,TBR
+	{ 854, { InstMnemonic::Eieio,  {} } },																		//eieio
 };
 
 constexpr auto gOpCode1F{ buildOpTable<1024>(gOpCode1FDefs) };
@@ -190,6 +206,7 @@ constexpr static xoDefinition gOpCode3BDefs[]{
 	{ 22, { InstMnemonic::Fsqrts,  { InstOperand::FRD, InstOperand::FRB } } },											//fsqrts FRT,FRB (optional)
 	{ 24, { InstMnemonic::Fres,    { InstOperand::FRD, InstOperand::FRB } } },											//fres FRT,FRB (optional)
 	{ 25, { InstMnemonic::Fmuls,   { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC } } },						//fmuls FRT,FRA,FRC
+	{ 26, { InstMnemonic::Frsqrtes,{ InstOperand::FRD, InstOperand::FRB } } },											//frsqrtes FRT,FRB
 	{ 28, { InstMnemonic::Fmsubs,  { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC, InstOperand::FRB } } },		//fmsubs FRT,FRA,FRC,FRB
 	{ 29, { InstMnemonic::Fmadds,  { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC, InstOperand::FRB } } },		//fmadds FRT,FRA,FRC,FRB
 	{ 30, { InstMnemonic::Fnmsubs, { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC, InstOperand::FRB } } },		//fnmsubs FRT,FRA,FRC,FRB
@@ -217,6 +234,7 @@ constexpr static xoDefinition gOpCode3FADefs[]{
 	{ 21, { InstMnemonic::Fadd,    { InstOperand::FRD, InstOperand::FRA, InstOperand::FRB } } },						//fadd FRT,FRA,FRB
 	{ 22, { InstMnemonic::Fsqrt,   { InstOperand::FRD, InstOperand::FRB } } },											//fsqrt FRT,FRB (optional)
 	{ 23, { InstMnemonic::Fsel,    { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC, InstOperand::FRB } } },		//fsel FRT,FRA,FRC,FRB (optional)
+	{ 24, { InstMnemonic::Fre,	   { InstOperand::FRD, InstOperand::FRB } } },											//fre FRT,FRB
 	{ 25, { InstMnemonic::Fmul,    { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC } } },						//fmul FRT,FRA,FRC
 	{ 26, { InstMnemonic::Frsqrte, { InstOperand::FRD, InstOperand::FRB } } },											//frsqrte FRT,FRB (optional)
 	{ 28, { InstMnemonic::Fmsub,   { InstOperand::FRD, InstOperand::FRA, InstOperand::FRC, InstOperand::FRB } } },		//fmsub FRT,FRA,FRC,FRB

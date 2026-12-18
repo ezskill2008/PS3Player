@@ -66,10 +66,13 @@
     <ClCompile Include="LV2\Kernel\sys_process.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Emu\Tls.cpp">
+    <ClCompile Include="LV2\Kernel\sys_cond.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LV2\Kernel\sys_cond.cpp">
+    <ClCompile Include="LV2\Kernel\sys_timer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="DissAsm\AsmStrings.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -132,6 +135,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Kernel\sys_cond.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_timer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\SysTypes.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="DissAsm\AsmStrings.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

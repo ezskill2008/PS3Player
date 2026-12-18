@@ -63,7 +63,7 @@ Emulator::BootIso(
 		printf("Failed to mount iso vfs!\n");
 		return false;
 	}
-	
+
 	Process& proc{ SpawnProcess() };
 
 	proc.LoadModule("/dev_flash/sys/external/liblv2.prx");
@@ -79,12 +79,13 @@ void
 Emulator::Run() {
 	printf("EMU: Starting process!\n\n");
 
-	while (1) {
+	while (!GetAsyncKeyState(VK_ESCAPE)) {
 		if (!PPUCycle(mProcess->mPPU)) {
-			PPUDump(mProcess->mPPU);
 			break;
 		}
 	}
+
+	PPUDump(mProcess->mPPU);
 
 	printf("\nEMU: Process exited with code %u\n", mProcess->mPPU.exitCode);
 }

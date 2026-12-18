@@ -4,6 +4,7 @@
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
+#include <PS3Player/LV2/Kernel/sys_timer.h>
 #include <PS3Player/LV2/Kernel/sys_tty.h>
 
 #include <array>
@@ -67,6 +68,8 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
 
     arr[22] = &syscallBinding<sys_process_exit2>;
     
+    arr[30] = &syscallBinding<_sys_process_get_paramsfo>;
+    
     arr[95] = &syscallBinding<_sys_lwmutex_create>;
     arr[96] = &syscallBinding<_sys_lwmutex_destroy>;
     arr[97] = &syscallBinding<_sys_lwmutex_lock>;
@@ -78,6 +81,11 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     arr[103] = &syscallBinding<sys_mutex_trylock>;
     arr[104] = &syscallBinding<sys_mutex_unlock>;
     arr[105] = &syscallBinding<sys_cond_create>;
+    
+    arr[141] = &syscallBinding<sys_timer_usleep>;
+    arr[142] = &syscallBinding<sys_timer_sleep>;
+    
+    arr[147] = &syscallBinding<sys_time_get_timebase_frequency>;
 
     arr[348] = &syscallBinding<sys_memory_allocate>;
     arr[349] = &syscallBinding<sys_memory_free>;

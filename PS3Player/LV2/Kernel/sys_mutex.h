@@ -1,5 +1,5 @@
 #pragma once
-#include <PS3Player/LV2/Kernel/Syscall.h>
+#include <PS3Player/LV2/Kernel/SysTypes.h>
 
 #define SYS_LWMUTEX_ATTR_PROTOCOL		0x0002
 #define SYS_LWMUTEX_ATTR_RECURSIVE		0x0010
