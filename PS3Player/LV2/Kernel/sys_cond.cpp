@@ -20,8 +20,8 @@ sys_cond_create(
 	if (mutex_id == 0) return CELL_EINVAL;
 
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.IsMapped(attr.guestAddr, attr.ptrSize)) return CELL_EACCES;
-	if (!mem.IsMapped(cond_id.guestAddr, cond_id.ptrSize)) return CELL_EACCES;
+	if (!mem.IsCommitted(attr.guestAddr, attr.ptrSize)) return CELL_EACCES;
+	if (!mem.IsCommitted(cond_id.guestAddr, cond_id.ptrSize)) return CELL_EACCES;
 
 	auto cond{ std::make_shared<conditionVariable>() };
 	cond->mtxId = mutex_id;

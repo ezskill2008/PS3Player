@@ -1,5 +1,5 @@
 #pragma once
-#include <PS3Player/Core/GuestMem.h>
+#include <PS3Player/LV2/Memory/GuestMem.h>
 
 class StubAllocator {
 public:
@@ -7,7 +7,7 @@ public:
             GuestMem& mem,
         uint32_t base,
             uint32_t size) {
-        if (!size || !mem.IsMapped(base, size))
+        if (!size || !mem.IsCommitted(base, size))
             return false;
 
         mMem = &mem;

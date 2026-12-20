@@ -469,7 +469,6 @@ constexpr static const char* gSysCallStrs[]{
 	"sys_raw_spu_get_spu_cfg",				// 197
 	"sys_spu_thread_recover_page_fault",	// 198
 	"sys_raw_spu_recover_page_fault",		// 199
-	"unk200",
 	"console_putc",                         // 200
 	"console_getc",                         // 201
 	"event_create_port",                    // 202

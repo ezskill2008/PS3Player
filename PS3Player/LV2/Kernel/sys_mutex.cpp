@@ -70,8 +70,8 @@ _sys_lwmutex_create(
 	if (protocol == 0 || protocol > 3) return CELL_EINVAL;
 
 	GuestMem& mem{ *thread.guestMem };
-	if (!(mem.IsMapped(lwmutex.guestAddr, lwmutex.ptrSize)
-		&& mem.IsMapped(control.guestAddr, control.ptrSize))) return CELL_EACCES;
+	if (!(mem.IsCommitted(lwmutex.guestAddr, lwmutex.ptrSize)
+		&& mem.IsCommitted(control.guestAddr, control.ptrSize))) return CELL_EACCES;
 
 	auto queue = std::make_shared<LwMutexQueue>();
 
@@ -330,8 +330,8 @@ sys_mutex_create(
 	if (!(mutex_id.guestAddr && attr.guestAddr)) return CELL_EFAULT;
 
 	GuestMem& mem{ *thread.guestMem };
-	if (!(mem.IsMapped(mutex_id.guestAddr, mutex_id.ptrSize)
-		&& mem.IsMapped(attr.guestAddr, attr.ptrSize))) return CELL_EFAULT;
+	if (!(mem.IsCommitted(mutex_id.guestAddr, mutex_id.ptrSize)
+		&& mem.IsCommitted(attr.guestAddr, attr.ptrSize))) return CELL_EFAULT;
 
 	// Guest memory is big endian, so read field by field.
 	const uint32_t protocol{ mem.Read32(attr.guestAddr + offsetof(sys_mutex_attribute_t, protocol)) };

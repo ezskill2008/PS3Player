@@ -1,5 +1,5 @@
 #include <PS3Player/Emu/Module/Elf.h>
-#include <PS3Player/Core/GuestMem.h>
+#include <PS3Player/LV2/Memory/GuestMem.h>
 
 static const uint8_t kElfMagic[4]{ 0x7F, 'E', 'L', 'F' };
 
@@ -85,7 +85,7 @@ ReadElfHeaders(
 
 bool
 ReadOpd(const GuestMem& mem, uint32_t addr, Elf64_Opd& opd) {
-	if (!mem.IsMapped(addr, sizeof(Elf64_Opd))) return false;
+	if (!mem.IsCommitted(addr, sizeof(Elf64_Opd))) return false;
 
 	opd.entryPc = mem.Read32(addr);
 	opd.toc = mem.Read32(addr + 4);
@@ -147,10 +147,10 @@ ReadPrxModuleInfo(
 	PrxModuleInfo& info) {
 	constexpr uint32_t kModuleInfoSize{ 0x34 };
 
-	if (!guestMem.IsMapped(infoAddr, kModuleInfoSize)) return false;
+	if (!guestMem.IsCommitted(infoAddr, kModuleInfoSize)) return false;
 	info.attributes = guestMem.Read16(infoAddr + 0x00);
-	memcpy(info.version, guestMem.base + infoAddr + 0x02, 2);
-	memcpy(info.name, guestMem.base + infoAddr + 0x04, MODULE_NAME_MAX_LEN);
+	memcpy(info.version, guestMem.Base() + infoAddr + 0x02, 2);
+	memcpy(info.name, guestMem.Base() + infoAddr + 0x04, MODULE_NAME_MAX_LEN);
 	info.toc = guestMem.Read32(infoAddr + 0x20);
 	info.exportsStart = guestMem.Read32(infoAddr + 0x24);
 	info.exportsEnd = guestMem.Read32(infoAddr + 0x28);

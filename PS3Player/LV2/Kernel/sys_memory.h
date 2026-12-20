@@ -7,8 +7,8 @@
 TODO("FILE: Very rough implementation!")
 
 struct sys_memory_info_t {
-	uint64_t		total_user_memory;
-	uint64_t		available_user_memory;
+	uint32_t		total_user_memory;
+	uint32_t		available_user_memory;
 };
 
 int sys_memory_allocate(

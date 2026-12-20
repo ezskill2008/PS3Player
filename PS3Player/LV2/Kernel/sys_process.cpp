@@ -18,7 +18,7 @@ _sys_process_get_paramsfo(
 	PPUThread& thread,
 	ptr_t<uint8_t> buffer) {
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.IsMapped(buffer.guestAddr, 0x40)) return CELL_EACCES;
+	if (!mem.IsCommitted(buffer.guestAddr, 0x40)) return CELL_EACCES;
 
 	uint8_t testBuffer[0x40]{
 		0x01,                         // 0x00
@@ -32,7 +32,7 @@ _sys_process_get_paramsfo(
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // 0x38–0x3F
 	};
 
-	memcpy(mem.base + buffer.guestAddr, testBuffer, 0x40);
+	memcpy(mem.Base() + buffer.guestAddr, testBuffer, 0x40);
 
 	return CELL_OK;
 }
@@ -41,21 +41,10 @@ int
 _sys_init_tls_memory(
 	PPUThread& thread) {
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.base) return CELL_EINVAL;
+	if (!mem.Base()) return CELL_EINVAL;
 
-	mem.Map(0, sizeof(uint64_t));
-
-	int res{ sys_memory_allocate(
-		thread,
-		kTlsSize,
-		SYS_MEMORY_PAGE_SIZE_64K,
-		0) };
-
-	const uint32_t addr{ mem.Read32(0) };
-
-	mem.UnMap(0, sizeof(uint32_t));
-
-	if (res != CELL_OK) return res;
+	const uint32_t addr{ mem.Allocate(kTlsSize, GuestMem::kMemoryAlign64K) };
+	if (addr == 0) return CELL_ENOMEM;
 
 	gTlsMemory.guestAddr = addr;
 	gTlsOffset = 0;
@@ -66,10 +55,12 @@ _sys_init_tls_memory(
 int
 _sys_release_tls_memory(
 	PPUThread& thread) {
-	if (!thread.guestMem) return CELL_EINVAL;
+	GuestMem& mem{ *thread.guestMem };
 	if (!gTlsMemory.guestAddr) return CELL_OK;
 
-	return sys_memory_free(thread, gTlsMemory);
+	mem.Free(gTlsMemory.guestAddr, kTlsSize);
+
+	return CELL_OK;
 }
 
 int
@@ -79,19 +70,27 @@ _sys_load_tls(
 	uint32_t memSize,
 	uint32_t fileSize,
 	uint32_t alignment) {
-	if (!thread.guestMem) return CELL_EINVAL;
-	if (!(tls.guestAddr && memSize && alignment)) return CELL_EINVAL;
+	if (!thread.guestMem || !gTlsMemory.guestAddr) return CELL_EINVAL;
+	if (fileSize > memSize) return CELL_EINVAL;
 
-	const addr_t tlsAddr{ gTlsMemory.guestAddr + gTlsOffset };
-	uint8_t* memBase{ thread.guestMem->base };
-	uint8_t* tlsBase{ memBase + tlsAddr.guestAddr + 0x30 };
+	constexpr static uint32_t kTlsHeaderSize{ 0x30 };
+	constexpr static uint32_t kTlsRegisterBias{ 0x7000 };
+
+	GuestMem& mem{ *thread.guestMem };
+
+	const uint32_t align{ alignment ? alignment : 1 };
+	const uint32_t dataOff{ LcAlignUp<uint32_t>(gTlsOffset + kTlsHeaderSize, align) };
+	if (uint64_t{ dataOff } + memSize > kTlsSize) return CELL_ENOMEM;
+	if (fileSize && !mem.IsCommitted(tls.guestAddr, fileSize)) return CELL_EFAULT;
+
+	uint8_t* tlsBase{ mem.Base() + gTlsMemory.guestAddr + dataOff};
 
 	memset(tlsBase, 0x00, memSize);
-	memcpy(tlsBase, memBase + tls.guestAddr, fileSize);
+	if (fileSize) memcpy(tlsBase, mem.Base() + tls.guestAddr, fileSize);
 
-	thread.reg.gpr[13] = tlsAddr.guestAddr + 0x7030;
+	thread.reg.gpr[13] = gTlsMemory.guestAddr + dataOff + kTlsRegisterBias;
 
-	gTlsOffset += memSize;
+	gTlsOffset = dataOff + memSize;
 
 	return CELL_OK;
 }

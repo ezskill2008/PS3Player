@@ -17,7 +17,7 @@ encodeHleCall(uint32_t index) {
 
 bool
 ModuleList::Init() {
-	if (!(mMem.Map(kStubBase, kMaxStubCount * kStubSize)
+	if (!(mMem.MapRange(kStubBase, kMaxStubCount * kStubSize)
 		&& mStubAlloc.Initialize(mMem, kStubBase, kMaxStubCount * kStubSize))) {
 		printf("Failed to initialize stub allocator!\n");
 		return false;
@@ -134,7 +134,7 @@ ModuleList::readExports(
 	uint32_t start,
 	uint32_t end) {
 	for (uint32_t addr{ start }; addr < end;) {
-		if (!mMem.IsMapped(addr, kExportEntrySize)) return false;
+		if (!mMem.IsCommitted(addr, kExportEntrySize)) return false;
 
 		const uint32_t size{ mMem.Read8(addr) };
 		if (size < kExportEntrySize) return false;	// also stops an endless loop
@@ -144,8 +144,8 @@ ModuleList::readExports(
 		const uint32_t nids{ mMem.Read32(addr + 0x14) };
 		const uint32_t addrs{ mMem.Read32(addr + 0x18) };
 
-		if (numFunc && !(mMem.IsMapped(nids, numFunc * 4)
-			&& mMem.IsMapped(addrs, numFunc * 4))) return false;
+		if (numFunc && !(mMem.IsCommitted(nids, numFunc * 4)
+			&& mMem.IsCommitted(addrs, numFunc * 4))) return false;
 
 		// name == 0 is the special entry holding module_start / module_stop
 		const std::string library{ namePtr ? readString(namePtr) : std::string{} };
@@ -179,7 +179,7 @@ ModuleList::readImports(
 	uint32_t start,
 	uint32_t end) {
 	for (uint32_t addr{ start }; addr < end;) {
-		if (!mMem.IsMapped(addr, kImportEntrySize)) return false;
+		if (!mMem.IsCommitted(addr, kImportEntrySize)) return false;
 
 		const uint32_t size{ mMem.Read8(addr) };
 		if (size < kImportEntrySize) return false;
@@ -189,8 +189,8 @@ ModuleList::readImports(
 		const uint32_t nids{ mMem.Read32(addr + 0x14) };
 		const uint32_t slots{ mMem.Read32(addr + 0x18) };
 
-		if (numFunc && !(mMem.IsMapped(nids, numFunc * 4)
-			&& mMem.IsMapped(slots, numFunc * 4))) return false;
+		if (numFunc && !(mMem.IsCommitted(nids, numFunc * 4)
+			&& mMem.IsCommitted(slots, numFunc * 4))) return false;
 
 		const std::string library{ readString(namePtr) };
 		if (library.empty()) return false;
@@ -236,7 +236,7 @@ ModuleList::readString(
 	uint32_t addr) const {
 	std::string out{};
 
-	while (out.size() < 256 && mMem.IsMapped(addr, 1)) {
+	while (out.size() < 256 && mMem.IsCommitted(addr, 1)) {
 		const char c{ static_cast<char>(mMem.Read8(addr++)) };
 		if (!c) break;
 		out += c;

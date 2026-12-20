@@ -159,8 +159,10 @@
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
     <ClCompile Include="Emu\Module\ModuleList.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_prx.cpp" />
     <ClCompile Include="LV2\Kernel\sys_timer.cpp" />
     <ClCompile Include="LV2\Kernel\sys_tty.cpp" />
+    <ClCompile Include="LV2\Memory\GuestMem.cpp" />
     <ClCompile Include="Vfs\Vfs.cpp" />
     <ClCompile Include="Vfs\VfsHost.cpp" />
     <ClCompile Include="Vfs\VfsIso.cpp" />
@@ -185,8 +187,10 @@
     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
     <ClInclude Include="Emu\Process.h" />
     <ClInclude Include="Emu\Module\ModuleList.h" />
+    <ClInclude Include="LV2\Kernel\sys_prx.h" />
     <ClInclude Include="LV2\Kernel\sys_timer.h" />
     <ClInclude Include="LV2\Kernel\sys_tty.h" />
+    <ClInclude Include="LV2\Memory\GuestMem.h" />
     <ClInclude Include="Vfs\Vfs.h" />
     <ClInclude Include="Vfs\VfsHost.h" />
     <ClInclude Include="Vfs\VfsIso.h" />

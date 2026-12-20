@@ -1,5 +1,5 @@
 #pragma once
-#include <PS3Player/Core/GuestMem.h>
+#include <PS3Player/LV2/Memory/GuestMem.h>
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
 #include <libPs3Core/Include/CoreTypes.h>
 

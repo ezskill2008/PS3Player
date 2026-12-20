@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <cinttypes>
+#include <fstream>
+#include <set>
 
 static std::string
 reg(char prefix, uint32_t n) {
@@ -634,21 +636,91 @@ PrintInstruction(
 
 void
 DumpRange(
-	const PPUThread& ppu, 
-	addr_t start, 
+	const PPUThread& ppu,
+	addr_t start,
 	addr_t end) {
 	PPUThread copy{ ppu };
 
 	for (uint32_t pc{ start.guestAddr }; pc < end.guestAddr; pc += 4) {
 		copy.reg.pc = pc;
 		copy.cia = pc + 1;
-		
+
 		uint32_t raw{ ppu.guestMem->Read32(pc) };
 		copy.inst = raw;
 
 		DecodeInstruction(copy.inst, copy.instData);
 
 		PrintInstruction(copy);
+	}
+}
+
+void
+DumpToFile(
+	const PPUThread& ppu,
+	const Elf64_Program& program,
+	const char* outFile) {
+	if (!(ppu.guestMem && outFile)) return;
+
+	const GuestMem& mem{ *ppu.guestMem };
+	std::ofstream ofile{ outFile, std::ios::out };
+	if (!ofile) return;
+
+	// executable segments only
+	std::vector<std::pair<uint32_t, uint32_t>> text{};
+	for (const Elf64_Phdr& p : program.phdrs) {
+		if (p.type == PT_LOAD && (p.flags & PF_EXEC) && p.memsz) {
+			text.emplace_back(
+				static_cast<uint32_t>(p.vaddr),
+				static_cast<uint32_t>(p.vaddr + p.memsz));
+		}
+	}
+
+	auto inText{ [&](uint32_t a) {
+		for (const auto& r : text)
+			if (a >= r.first && a < r.second) return true;
+		return false;
+		} };
+
+	// pass 1: collect function starts from direct calls
+	std::set<uint32_t> starts{ program.opd.entryPc };
+
+	for (const auto& [begin, end] : text) {
+		for (uint32_t pc{ begin }; pc + 4 <= end; pc += 4) {
+			const InstField inst{ mem.Read32(pc) };
+			if (!inst.lk) continue;
+
+			uint32_t target{ 0 };
+			if (inst.opcd == 18)		target = inst.BranchTargetLI(pc);
+			else if (inst.opcd == 16)	target = inst.BranchTargetBD(pc);
+			else continue;
+
+			if (target == pc + 4) continue;		// bl .+4, get-PC idiom
+			if (inText(target) && !(target & 3)) starts.insert(target);
+		}
+	}
+
+	// pass 2: print
+	for (const auto& [begin, end] : text) {
+		for (uint32_t pc{ begin }; pc + 4 <= end; pc += 4) {
+			if (starts.contains(pc))
+				ofile << std::format("\n0x{:08X}\n", pc);
+
+			PPUThread copy{ ppu };
+			copy.reg.pc = pc;
+			copy.cia = pc;
+			copy.inst = mem.Read32(pc);
+			DecodeInstruction(copy.inst, copy.instData);
+
+			if (copy.inst.opcd == 0) {
+				ofile << std::format("  {:08X}  {:08X}\n", pc, copy.inst.raw);
+				continue;
+			}
+
+			char str[LC_INSTRUCTION_LENGTH]{};
+			getInstructionString(copy.inst, str, pc, copy);
+
+			ofile << std::format("  {:08X}  {}\n", pc, str);
+		}
 	}
 }
 
@@ -737,4 +809,38 @@ PPUDump(const PPUThread& ppu) {
 	}
 
 	printf("==== end dump ====\n");
+}
+
+PPUInstructionLogger::~PPUInstructionLogger() {
+	close();
+}
+
+bool
+PPUInstructionLogger::open(const char* path) {
+	close();
+
+	fopen_s(&mFile, path, "w");
+	return mFile != nullptr;
+}
+
+void
+PPUInstructionLogger::close() {
+	if (mFile) {
+		fclose(mFile);
+		mFile = nullptr;
+	}
+}
+
+void
+PPUInstructionLogger::log(
+	uint32_t cia,
+	uint32_t inst,
+	PPUThread& ppu) {
+
+	if (!mFile) return;
+
+	char str[LC_INSTRUCTION_LENGTH]{};
+	getInstructionString(inst, str, cia, ppu);
+
+	fprintf(mFile, "%08X %s\n", cia, str);
 }

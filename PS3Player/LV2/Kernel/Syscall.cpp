@@ -5,6 +5,7 @@
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
+#include <PS3Player/LV2/Kernel/sys_prx.h>
 #include <PS3Player/LV2/Kernel/sys_timer.h>
 #include <PS3Player/LV2/Kernel/sys_tty.h>
 
@@ -91,6 +92,8 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     arr[352] = &syscallBinding<sys_memory_get_user_memory_size>;
 
     arr[403] = &syscallBinding<sys_tty_write>;
+    
+    arr[462] = &syscallBinding<sys_prx_stub_462>;
     
     arr[988] = &syscallBinding<sys_dbg_ppu_exception_handler>;
 

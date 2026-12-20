@@ -67,8 +67,13 @@ Emulator::BootIso(
 	Process& proc{ SpawnProcess() };
 
 	proc.LoadModule("/dev_flash/sys/external/liblv2.prx");
-	if (!proc.LoadExecutable("/app_home/EBOOT.BIN")) {
+	if (!proc.LoadExecutable("/app_home/EBOOT.BIN")) { 
 		printf("Failed to load EBOOT.BIN!\n");
+		return false;
+	}
+
+	if (!proc.StartModules()) {
+		printf("Failed to start modules!\n");
 		return false;
 	}
 
@@ -77,7 +82,7 @@ Emulator::BootIso(
 
 void
 Emulator::Run() {
-	DumpRange(mProcess->mPPU, 0x00BB3CF0, 0x00BB3CF0 + 256);
+	//DumpRange(mProcess->mPPU, 0x000101C0, 0x00010250 + 512);
 
 	printf("EMU: Starting process!\n\n");
 

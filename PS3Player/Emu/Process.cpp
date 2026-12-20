@@ -1,6 +1,7 @@
 #include <PS3Player/Emu/Process.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
+#include <PS3Player/DissAsm/DissAsm.h>
 
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
@@ -9,7 +10,7 @@ Process::~Process() {
 
 bool
 Process::Init() {
-	bool result{ mMemory.Init() && mModules.Init() };
+	bool result{ mMemory.Initialize() && mModules.Init() };
 	if (!result) return false;
 
 	mPPU.guestMem = &mMemory;
@@ -58,17 +59,15 @@ Process::LoadExecutable(
 
 	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
 
-	if (!mMemory.Map(kStackBase, mProcParams.primaryStackSize))
-		return false;
+	if (!mMemory.MapRange(kStackBase, mProcParams.primaryStackSize)) return false;
 
 	// layout: [argv0 ptr][0][envp terminator 0][0 aux terminator][string]
 	const char path[]{ "/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN" };
 
-	if (!mMemory.Map(kArgBase, 0x100))
-		return false;
+	if (!mMemory.MapRange(kArgBase, 0x100)) return false;
 
 	const uint32_t strAddr{ kArgBase + 0x20 };
-	memcpy(mMemory.base + strAddr, path, sizeof(path));
+	memcpy(mMemory.Base() + strAddr, path, sizeof(path));
 
 	mMemory.Write32(kArgBase + 0x00, strAddr);		// argv[0]
 	mMemory.Write32(kArgBase + 0x04, 0);			// argv terminator
@@ -83,6 +82,8 @@ Process::LoadExecutable(
 	mPPU.reg.gpr[4] = kArgBase;					// argv
 	mPPU.reg.gpr[5] = kArgBase + 0x08;			// envp
 	mPPU.guestMem = &mMemory;
+
+	//DumpToFile(mPPU, prg, "prgDump.txt");
 
 	int r{ _sys_load_tls(mPPU,
 		mTlsTemplate.guestAddr,
@@ -130,7 +131,54 @@ Process::LoadModule(
 		prxInfo.importsStart, prxInfo.importsEnd };
 
 	if (!mModules.Add(std::move(m), tables)) return false;
+
 	return mModules.BindRemaining();
+}
+
+bool
+Process::CallGuest(
+	uint32_t opdAddr,
+	uint64_t arg0,
+	uint64_t arg1,
+	uint64_t& result) {
+	Elf64_Opd opd{};
+	if (!ReadOpd(mMemory, opdAddr, opd)) return false;
+
+	const PPURegisters saved{ mPPU.reg };
+
+	mPPU.reg.pc = opd.entryPc;
+	mPPU.reg.gpr[2] = opd.toc;
+	mPPU.reg.gpr[3] = arg0;
+	mPPU.reg.gpr[4] = arg1;
+	mPPU.reg.lr = kHostReturnAddr;
+
+	bool ok{ true };
+	while (mPPU.reg.pc != kHostReturnAddr) {
+		if (!PPUCycle(mPPU)) {
+			ok = false;
+			break;
+		}
+	}
+
+	result = mPPU.reg.gpr[3];
+	mPPU.reg = saved;
+
+	return ok;
+}
+
+bool
+Process::StartModules() {
+	for (const Module& m : mModules.Modules()) {
+		if (!m.startOpd) continue;
+
+		uint64_t result{ 0 };
+		if (!CallGuest(m.startOpd, 0, 0, result)) {
+			printf("module_start of %s failed!\n", m.name.c_str());
+			return false;
+		}
+	}
+
+	return true;
 }
 
 bool
@@ -185,48 +233,30 @@ Process::loadSegments(
 		switch (p.type) {
 		case PT_LOAD: {
 			const uint64_t addr{ base ? segEnd : p.vaddr };
-			const uint64_t end{ (addr + p.memsz + 0xFFFF) & ~0xFFFFull };
+			const uint64_t end{ LcAlignUp<uint64_t>(addr + p.memsz, GuestMem::kPageSize) };
 
-			segs.push_back(static_cast<uint32_t>(addr));
-
-			if (p.memsz == 0) continue;
 			if (p.filesz > p.memsz || end >= GuestMem::kSize)
 				return false;
 
-			if (!mMemory.Map(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz)))
+			if (!mMemory.MapRange(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz)))
 				return false;
 
 			reader.SetPosition(p.offset);
-			reader.ReadBytes(mMemory.base + addr, p.filesz);
+			reader.ReadBytes(mMemory.Base() + addr, p.filesz);
 
+			segs.push_back(static_cast<uint32_t>(addr));	// the real address, not the page-aligned one
 			if (end > segEnd) segEnd = static_cast<uint32_t>(end);
 		} break;
 		case PT_TLS: {
-			if (p.memsz == 0) continue;
 			if (p.filesz > p.memsz) return false;
 
-			const uint64_t alignment{ std::max<uint64_t>(p.align, 1) };
-			const uint64_t addr{ base
-				? base + p.vaddr
-				: p.vaddr };
-			const uint64_t end = addr + p.memsz;
-
-			if (end > GuestMem::kSize) return false;
-
-			reader.SetPosition(p.offset);
-			reader.ReadBytes(
-				mMemory.base + addr,
-				p.filesz);
-
-			memset(
-				mMemory.base + addr + p.filesz,
-				0,
-				p.memsz - p.filesz);
+			const uint64_t addr{ base ? base + p.vaddr : p.vaddr };
+			if (addr + p.filesz > GuestMem::kSize) return false;
 
 			mTlsTemplate.guestAddr.guestAddr = static_cast<uint32_t>(addr);
 			mTlsTemplate.fileSize = static_cast<uint32_t>(p.filesz);
 			mTlsTemplate.memorySize = static_cast<uint32_t>(p.memsz);
-			mTlsTemplate.alignment = static_cast<uint32_t>(alignment);
+			mTlsTemplate.alignment = static_cast<uint32_t>(std::max<uint64_t>(p.align, 1));
 		} break;
 		case PT_SCE_LICINFO_1: {
 			if (!ReadProcParams(reader, p, mProcParams)) return false;
@@ -238,8 +268,10 @@ Process::loadSegments(
 	return !segs.empty();
 }
 
+
 bool
-Process::applyPrxRelocs(StreamReader& reader,
+Process::applyPrxRelocs(
+	StreamReader& reader,
 	const Elf64_Phdr& phdr,
 	const std::vector<uint32_t>& segs) {
 	reader.SetPosition(phdr.offset);
@@ -255,26 +287,90 @@ Process::applyPrxRelocs(StreamReader& reader,
 		if (addrSeg >= segs.size()) return false;
 		if (valueSeg != 0xFF && valueSeg >= segs.size()) return false;
 
-		const uint32_t at{ segs[addrSeg] + static_cast<uint32_t>(offset) };
-		const uint32_t base{ valueSeg == 0xFF ? 0u : segs[valueSeg] };
-		const uint32_t v{ base + static_cast<uint32_t>(addend) };
+		const uint64_t at{
+			static_cast<uint64_t>(segs[addrSeg]) + offset
+		};
+
+		const uint64_t base{
+			valueSeg == 0xFF ? 0ull : segs[valueSeg]
+		};
+
+		const uint64_t v{ base + addend };
+
+		const uint64_t oldValue{
+			type == 4 || type == 5 || type == 6 || type == 57
+				? mMemory.Read16(static_cast<uint32_t>(at))
+				: type == 38 || type == 44
+					? mMemory.Read64(static_cast<uint32_t>(at))
+					: mMemory.Read32(static_cast<uint32_t>(at))
+		};
 
 		switch (type) {
-		case 1:  mMemory.Write32(at, v); break;                                 // ADDR32
-		case 4:  mMemory.Write16(at, static_cast<uint16_t>(v)); break;          // LO
-		case 5:  mMemory.Write16(at, static_cast<uint16_t>(v >> 16)); break;    // HI
-		case 6:  mMemory.Write16(at, static_cast<uint16_t>((v + 0x8000) >> 16)); break; // HA
-		case 10: mMemory.Write32(at, (mMemory.Read32(at) & 0xFC000003) | ((v - at) & 0x03FFFFFC)); break; // REL24
-		case 11: mMemory.Write32(at, (mMemory.Read32(at) & 0xFFFF0003) | ((v - at) & 0x0000FFFC)); break; // REL14
-		case 38: mMemory.Write64(at, v); break;                                 // ADDR64
-		case 44: mMemory.Write64(at, static_cast<uint64_t>(static_cast<int64_t>(
-			static_cast<int32_t>(v - at)))); break;								// REL64
-		case 57: mMemory.Write16(at, static_cast<uint16_t>(
-			(mMemory.Read16(at) & 3) | (v & 0xFFFC))); break;                   // LO_DS
+		case 1:
+			mMemory.Write32(static_cast<uint32_t>(at), static_cast<uint32_t>(v));
+			break;
+
+		case 4:
+			mMemory.Write16(static_cast<uint32_t>(at), static_cast<uint16_t>(v));
+			break;
+
+		case 5:
+			mMemory.Write16(static_cast<uint32_t>(at), static_cast<uint16_t>(v >> 16));
+			break;
+
+		case 6:
+			mMemory.Write16(static_cast<uint32_t>(at), static_cast<uint16_t>((v + 0x8000) >> 16));
+			break;
+
+		case 10:
+			mMemory.Write32(static_cast<uint32_t>(at),
+				(mMemory.Read32(static_cast<uint32_t>(at)) & 0xFC000003) |
+				(static_cast<uint32_t>(v - at) & 0x03FFFFFC));
+			break;
+
+		case 11:
+			mMemory.Write32(static_cast<uint32_t>(at),
+				(mMemory.Read32(static_cast<uint32_t>(at)) & 0xFFFF0003) |
+				(static_cast<uint32_t>(v - at) & 0x0000FFFC));
+			break;
+
+		case 38:
+			mMemory.Write64(static_cast<uint32_t>(at), v);
+			break;
+
+		case 44:
+			mMemory.Write64(static_cast<uint32_t>(at), v - at);
+			break;
+
+		case 57:
+			mMemory.Write16(static_cast<uint32_t>(at),
+				static_cast<uint16_t>(
+					(mMemory.Read16(static_cast<uint32_t>(at)) & 3) | (v & 0xFFFC)));
+			break;
+
 		default:
 			printf("Unknown relocation type %u\n", type);
 			return false;
 		}
+
+		const uint64_t newValue{
+			type == 4 || type == 5 || type == 6 || type == 57
+				? mMemory.Read16(static_cast<uint32_t>(at))
+				: type == 38 || type == 44
+					? mMemory.Read64(static_cast<uint32_t>(at))
+					: mMemory.Read32(static_cast<uint32_t>(at))
+		};
+
+		//printf(
+		//	"Reloc: P=%08llX type=%u valueSeg=%u addrSeg=%u "
+		//	"A=%016llX old=%016llX new=%016llX\n",
+		//	static_cast<unsigned long long>(at),
+		//	type,
+		//	valueSeg,
+		//	addrSeg,
+		//	static_cast<unsigned long long>(addend),
+		//	static_cast<unsigned long long>(oldValue),
+		//	static_cast<unsigned long long>(newValue));
 	}
 
 	return true;

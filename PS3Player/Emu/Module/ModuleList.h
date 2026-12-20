@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
-struct GuestMem;
+class GuestMem;
 
 typedef bool(*HleFunc)(PPUThread& ppu);
 

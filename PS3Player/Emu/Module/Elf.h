@@ -141,7 +141,7 @@ struct PrxModuleInfo {
     uint32_t                importsEnd;
 };
 
-struct GuestMem;
+class GuestMem;
 
 bool ReadElfEhdr(
     StreamReader& reader,

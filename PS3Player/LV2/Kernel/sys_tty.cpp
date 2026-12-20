@@ -7,13 +7,13 @@ sys_tty_write(
 	const ptr_t<void> buf,
 	uint32_t len,
 	ptr_t<uint32_t> pwritelen) {
-	if (!thread.guestMem->IsMapped(buf.guestAddr, len)) return CELL_EACCES;
-	if (!thread.guestMem->IsMapped(pwritelen.guestAddr, pwritelen.ptrSize)) return CELL_EACCES;
+	if (!thread.guestMem->IsCommitted(buf.guestAddr, len)) return CELL_EACCES;
+	if (!thread.guestMem->IsCommitted(pwritelen.guestAddr, pwritelen.ptrSize)) return CELL_EACCES;
 
 	DWORD written{};
-	WriteConsoleA(
+	WriteFile(
 		GetStdHandle(STD_OUTPUT_HANDLE),
-		thread.guestMem->base + buf.guestAddr,
+		thread.guestMem->Base() + buf.guestAddr,
 		len,
 		&written,
 		nullptr);
