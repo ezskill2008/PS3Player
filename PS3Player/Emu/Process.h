@@ -6,7 +6,9 @@
 #include <PS3Player/Emu/Tls.h>
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/Module/Elf.h>
-#include <PS3Player/Emu/Module/ModuleList.h>
+#include <PS3Player/LV2/Module/PrxManager.h>
+#include <PS3Player/LV2/Module/ModuleList.h>
+#include <PS3Player/LV2/Module/ElfLoader.h>
 
 class Process {
 public:
@@ -15,7 +17,7 @@ public:
 	constexpr static uint32_t kPrxBase{ 0x10001000 };
 	constexpr static uint32_t kHostReturnAddr{ 0xFFFFFFF0 };
 
-	explicit Process(Emulator& emu) : mEmu(emu) { }
+	explicit Process(Emulator& emu) : mEmu(emu) {}
 
 	~Process();
 
@@ -23,6 +25,7 @@ public:
 
 	bool LoadExecutable(const char* guestPath);        // SELF/ELF -> map segments, make main thread
 	bool LoadModule(const char* guestPath);            // PRX: returns after relocation + import resolve
+
 	bool CallGuest(uint32_t opdAddr,
 		uint64_t arg0,
 		uint64_t arg1,
@@ -34,20 +37,15 @@ public:
 	GuestMem		mMemory{};
 	SysProcessParam	mProcParams{};
 	uint32_t		mNextPrxAddr{ kPrxBase };
-	ModuleList		mModules{ mMemory };
 	TlsTemplate		mTlsTemplate{};
-	PPUThread		mPPU{};
+	PPUThread		mPPU;
+	PRXManager		mPrx{ mMemory };
+	LoadedELF		mEboot{};
+	LoadedELF		mLibLv2{};
 
 private:
 	bool loadElfProgram(const char* guestPath,
 		std::vector<uint8_t>& elf);
-
-	bool loadSegments(StreamReader& reader,
-		Elf64_Program& prg,
-		uint32_t base,
-		std::vector<uint32_t>& segs,
-		uint32_t& segEnd);
-
 	bool applyPrxRelocs(StreamReader& reader,
 		const Elf64_Phdr& phdr,
 		const std::vector<uint32_t>& segs);

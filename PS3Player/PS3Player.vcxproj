@@ -112,6 +112,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(SolutionDir)</AdditionalIncludeDirectories>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -132,6 +133,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(SolutionDir)</AdditionalIncludeDirectories>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -158,20 +160,22 @@
     <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
-    <ClCompile Include="Emu\Module\ModuleList.cpp" />
+    <ClCompile Include="LV2\Module\ElfLoader.cpp" />
+    <ClCompile Include="LV2\Module\ModuleList.cpp" />
     <ClCompile Include="LV2\Kernel\sys_prx.cpp" />
     <ClCompile Include="LV2\Kernel\sys_timer.cpp" />
     <ClCompile Include="LV2\Kernel\sys_tty.cpp" />
     <ClCompile Include="LV2\Memory\GuestMem.cpp" />
+    <ClCompile Include="LV2\Module\PrxManager.cpp" />
     <ClCompile Include="Vfs\Vfs.cpp" />
     <ClCompile Include="Vfs\VfsHost.cpp" />
     <ClCompile Include="Vfs\VfsIso.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Core\GuestMem.h" />
     <ClInclude Include="DissAsm\AsmStrings.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="LV2\Module\ElfLoader.h" />
     <ClInclude Include="Emu\Tls.h" />
     <ClInclude Include="LV2\Kernel\SysTypes.h" />
     <ClInclude Include="LV2\Kernel\sys_cond.h" />
@@ -181,12 +185,13 @@
     <ClInclude Include="LV2\Kernel\sys_process.h" />
     <ClInclude Include="LV2\Kernel\Syscall.h" />
     <ClInclude Include="Emu\Module\Elf.h" />
-    <ClInclude Include="Emu\Module\StubAllocator.h" />
+    <ClInclude Include="LV2\Module\PrxManager.h" />
+    <ClInclude Include="LV2\Module\StubAllocator.h" />
     <ClInclude Include="Emu\PPU\PPU.h" />
     <ClInclude Include="Emu\PPU\PPUFetch.h" />
     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
     <ClInclude Include="Emu\Process.h" />
-    <ClInclude Include="Emu\Module\ModuleList.h" />
+    <ClInclude Include="LV2\Module\ModuleList.h" />
     <ClInclude Include="LV2\Kernel\sys_prx.h" />
     <ClInclude Include="LV2\Kernel\sys_timer.h" />
     <ClInclude Include="LV2\Kernel\sys_tty.h" />

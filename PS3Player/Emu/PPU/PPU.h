@@ -1,9 +1,11 @@
 #pragma once
-#include <PS3Player/LV2/Memory/GuestMem.h>
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
-#include <libPs3Core/Include/CoreTypes.h>
+#include <PS3Player/LV2/Memory/GuestMem.h>
+#include <PS3Player/LV2/Kernel/SysTypes.h>
 
 #include <bit>
+
+class Process;
 
 struct PPUTraceEntry {
 	uint32_t	cia{ 0 };
@@ -32,6 +34,7 @@ typedef struct PPUThread {
 	PPURegisters	reg{};
 	InstField		inst{};
 	InstData		instData{};
+	Process*		process{};
 	GuestMem*		guestMem{};
 	uint64_t		operands[5]{};
 	uint32_t		cia{ 0 };

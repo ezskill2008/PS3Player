@@ -1,5 +1,5 @@
 #pragma once
-#include <PS3Player/Emu/Module/StubAllocator.h>
+#include <PS3Player/LV2/Module/StubAllocator.h>
 #include <PS3Player/Emu/PPU/PPU.h>
 
 #include <deque>

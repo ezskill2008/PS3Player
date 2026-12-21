@@ -66,6 +66,10 @@ _sys_lwmutex_create(
 	ptr_t<sys_lwmutex_t> control,
 	int has_name,
 	uint64_t name) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("_sys_lwmutex_create(protocol:%u)\n", protocol);
+#endif
+
 	if (!(lwmutex.guestAddr && control.guestAddr)) return CELL_EINVAL;
 	if (protocol == 0 || protocol > 3) return CELL_EINVAL;
 
@@ -104,6 +108,9 @@ int
 _sys_lwmutex_destroy(
 	PPUThread& thread,
 	sys_lwmutex_pseudo_id_t lwmutex) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("_sys_lwmutex_destroy(lwmutex:%u)\n", lwmutex);
+#endif
 	if (!lwmutex) return CELL_EINVAL;
 
 	auto queue{ getLwMutexQueue(lwmutex) };
@@ -138,6 +145,9 @@ _sys_lwmutex_lock(
 	PPUThread& thread,
 	sys_lwmutex_pseudo_id_t lwmutex,
 	uint64_t timeout) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("_sys_lwmutex_lock(lwmutex:%u, timeout:%llu)\n", lwmutex, timeout);
+#endif
 	if (!lwmutex) return CELL_EINVAL;
 
 	auto queue{ getLwMutexQueue(lwmutex) };
@@ -202,6 +212,9 @@ int
 _sys_lwmutex_unlock(
 	PPUThread& thread,
 	sys_lwmutex_pseudo_id_t lwmutex) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("_sys_lwmutex_unlock(lwmutex:%u)\n", lwmutex);
+#endif
 	if (!lwmutex) return CELL_EINVAL;
 
 	auto queue{ getLwMutexQueue(lwmutex) };
@@ -230,6 +243,9 @@ int
 _sys_lwmutex_trylock(
 	PPUThread& thread,
 	sys_lwmutex_pseudo_id_t lwmutex) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("_sys_lwmutex_trylock(lwmutex:%u)\n", lwmutex);
+#endif
 	if (!lwmutex) return CELL_EINVAL;
 
 	auto queue{ getLwMutexQueue(lwmutex) };
@@ -327,6 +343,9 @@ sys_mutex_create(
 	PPUThread& thread,
 	ptr_t<sys_mutex_t> mutex_id,
 	ptr_t<sys_mutex_attribute_t> attr) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_mutex_create()\n");
+#endif
 	if (!(mutex_id.guestAddr && attr.guestAddr)) return CELL_EFAULT;
 
 	GuestMem& mem{ *thread.guestMem };
@@ -366,6 +385,9 @@ int
 sys_mutex_destroy(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_mutex_destroy(mutex_id:%u)\n", mutex_id);
+#endif
 	std::lock_guard tableLock{ mtxLock };
 
 	auto it{ mtxObjects.find(mutex_id) };
@@ -388,6 +410,9 @@ sys_mutex_lock(
 	PPUThread& thread,
 	sys_mutex_t mutex_id,
 	uint64_t timeout) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_mutex_lock(mutex_id:%u, timeout:%llu)\n", mutex_id, timeout);
+#endif
 	auto mutex{ getMutex(mutex_id) };
 	if (!mutex) return CELL_ESRCH;
 
@@ -423,6 +448,9 @@ int
 sys_mutex_trylock(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_mutex_destroy(mutex_id:%u)\n", mutex_id);
+#endif
 	auto mutex{ getMutex(mutex_id) };
 	if (!mutex) return CELL_ESRCH;
 
@@ -437,6 +465,9 @@ int
 sys_mutex_unlock(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_mutex_destroy(mutex_id:%u)\n", mutex_id);
+#endif
 	auto mutex{ getMutex(mutex_id) };
 	if (!mutex) return CELL_ESRCH;
 

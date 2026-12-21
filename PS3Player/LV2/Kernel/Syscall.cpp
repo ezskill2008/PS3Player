@@ -95,6 +95,13 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     
     arr[462] = &syscallBinding<sys_prx_stub_462>;
     
+    arr[480] = &syscallBinding<sys_prx_load_module>;
+    arr[481] = &syscallBinding<sys_prx_start_module>;
+    
+    arr[484] = &syscallBinding<sys_prx_register_module>;
+    
+    arr[486] = &syscallBinding<sys_prx_register_library>;
+    
     arr[988] = &syscallBinding<sys_dbg_ppu_exception_handler>;
 
     return arr;

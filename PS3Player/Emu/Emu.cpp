@@ -66,11 +66,12 @@ Emulator::BootIso(
 
 	Process& proc{ SpawnProcess() };
 
-	proc.LoadModule("/dev_flash/sys/external/liblv2.prx");
 	if (!proc.LoadExecutable("/app_home/EBOOT.BIN")) { 
 		printf("Failed to load EBOOT.BIN!\n");
 		return false;
 	}
+
+	proc.LoadModule("/dev_flash/sys/external/liblv2.prx");
 
 	if (!proc.StartModules()) {
 		printf("Failed to start modules!\n");

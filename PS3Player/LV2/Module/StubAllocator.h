@@ -5,7 +5,7 @@ class StubAllocator {
 public:
     bool Initialize(
             GuestMem& mem,
-        uint32_t base,
+            uint32_t base,
             uint32_t size) {
         if (!size || !mem.IsCommitted(base, size))
             return false;

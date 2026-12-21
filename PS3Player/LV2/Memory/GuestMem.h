@@ -29,6 +29,10 @@ public:
 		uint32_t size,
 		uint32_t alignment);
 
+	uint32_t AllocateAt(
+		uint32_t addr,
+		uint32_t size);
+
 	void Free(
 		uint32_t addr,
 		uint32_t size);
@@ -67,6 +71,8 @@ public:
 	uint16_t Read16(uint32_t addr) const { return load<uint16_t>(addr); }
 	uint32_t Read32(uint32_t addr) const { return load<uint32_t>(addr); }
 	uint64_t Read64(uint32_t addr) const { return load<uint64_t>(addr); }
+
+	std::string ReadString(uint32_t addr) const;
 
 	void Write8(uint32_t addr, uint8_t v) { store<uint8_t>(addr, v); }
 	void Write16(uint32_t addr, uint16_t v) { store<uint16_t>(addr, v); }

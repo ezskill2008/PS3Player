@@ -2526,7 +2526,7 @@ PPUCycle(
 	const uint32_t hleIndex{ ppu.inst.raw & 0x03FFFFFF };
 
 #if 1
-	PrintInstruction(ppu);
+	//PrintInstruction(ppu);
 	//static PPUInstructionLogger logger{};
 	//if (!logger.isOpen()) logger.open("codeDump.txt");
 

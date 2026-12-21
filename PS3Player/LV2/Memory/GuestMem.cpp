@@ -70,6 +70,20 @@ GuestMem::Allocate(
 	return addr;
 }
 
+uint32_t
+GuestMem::AllocateAt(
+	uint32_t addr,
+	uint32_t size) {
+	if(!ReservePagesAt(addr, size)) return 0;
+
+	if (!CommitPages(addr, size)) {
+		ReleasePages(addr, size);
+		return 0;
+	}
+
+	return addr;
+}
+
 void
 GuestMem::Free(
 	uint32_t addr, 
@@ -263,4 +277,17 @@ GuestMem::IsCommitted(
 
 	std::lock_guard lock{ mMutex };
 	return findMismatch(mPageCommitMap, first, count, true) == count;
+}
+
+std::string
+GuestMem::ReadString(uint32_t addr) const {
+	std::string out{};
+
+	while (out.size() < 256 && IsCommitted(addr, 1)) {
+		const char c{ static_cast<char>(Read8(addr++)) };
+		if (!c) break;
+		out += c;
+	}
+
+	return out;
 }

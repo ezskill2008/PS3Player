@@ -45,7 +45,7 @@
     <ClCompile Include="Vfs\VfsHost.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Emu\Module\ModuleList.cpp">
+    <ClCompile Include="LV2\Module\ModuleList.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Emu\Module\Elf.cpp">
@@ -84,11 +84,14 @@
     <ClCompile Include="LV2\Memory\GuestMem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Module\PrxManager.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Module\ElfLoader.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Core\GuestMem.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="DissAsm\DissAsm.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -116,13 +119,13 @@
     <ClInclude Include="Vfs\VfsHost.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Emu\Module\ModuleList.h">
+    <ClInclude Include="LV2\Module\ModuleList.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Module\Elf.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Emu\Module\StubAllocator.h">
+    <ClInclude Include="LV2\Module\StubAllocator.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Kernel\Syscall.h">
@@ -162,6 +165,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Memory\GuestMem.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Module\PrxManager.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Module\ElfLoader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

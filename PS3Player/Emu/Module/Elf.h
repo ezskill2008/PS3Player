@@ -141,6 +141,47 @@ struct PrxModuleInfo {
     uint32_t                importsEnd;
 };
 
+#pragma pack(push, 1)
+
+struct PrxExportEntry {
+    uint8_t  size;
+    uint8_t  auxAttribute;
+    uint16_t version;
+    uint16_t attributes;
+    uint16_t numFunctions;
+    uint16_t numVariables;
+    uint16_t numTlsVariables;
+    uint8_t  hashInfo;
+    uint8_t  hashInfoTls;
+    uint8_t  reserved;
+    uint8_t  numNidAltSets;
+    uint32_t name;
+    uint32_t nidTable;
+    uint32_t entryTable;
+};
+
+struct PrxImportEntry {
+    uint16_t size;
+    uint16_t version;
+    uint16_t attributes;
+    uint16_t numFunctions;
+    uint16_t numVariables;
+    uint16_t numTlsVariables;
+    uint8_t  reserved[4];
+    uint32_t name;
+    uint32_t functionNidTable;
+    uint32_t functionEntryTable;
+    uint32_t variableNidTable;
+    uint32_t variableEntryTable;
+    uint32_t tlsNidTable;
+    uint32_t tlsEntryTable;
+};
+
+#pragma pack(pop)
+
+static_assert(sizeof(PrxExportEntry) == 0x1C);
+static_assert(sizeof(PrxImportEntry) == 0x2C);
+
 class GuestMem;
 
 bool ReadElfEhdr(

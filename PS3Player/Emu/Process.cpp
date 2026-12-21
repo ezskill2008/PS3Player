@@ -10,13 +10,16 @@ Process::~Process() {
 
 bool
 Process::Init() {
-	bool result{ mMemory.Initialize() && mModules.Init() };
+	bool result{ mMemory.Initialize() };
 	if (!result) return false;
 
+	mPPU.process = this;
 	mPPU.guestMem = &mMemory;
 
 	int r{ _sys_init_tls_memory(mPPU) };
 	if (r != CELL_OK) return false;
+	
+	mPrx.Reset();
 
 	return true;
 }
@@ -25,6 +28,8 @@ bool
 Process::LoadExecutable(
 	const char* guestPath) {
 	if (!guestPath) return false;
+
+	return true;
 
 	std::vector<uint8_t> elf{};
 	if (!loadElfProgram(guestPath, elf)) return false;
@@ -35,7 +40,7 @@ Process::LoadExecutable(
 
 	std::vector<uint32_t> mappedSegs{};
 	uint32_t segEnd{};
-	if (!loadSegments(reader, prg, 0, mappedSegs, segEnd)) return false;
+	//if (!loadSegments(reader, prg, 0, mappedSegs, segEnd)) return false;
 
 	if (!(mappedSegs.size() && segEnd > 0)) return false;
 	if (prg.ehdr.type != ET_EXEC) return false;
@@ -54,8 +59,8 @@ Process::LoadExecutable(
 	const LibTables tables{ prxParams.libEntStart, prxParams.libEntEnd,
 		prxParams.libStubStart, prxParams.libStubEnd };
 
-	if (!mModules.Add(std::move(module), tables)) return false;
-	if (!mModules.BindRemaining()) return false;
+	//if (!mModules.Add(std::move(module), tables)) return false;
+	//if (!mModules.BindRemaining()) return false;
 
 	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
 
@@ -103,36 +108,9 @@ Process::LoadModule(
 	std::vector<uint8_t> elf{};
 	if (!loadElfProgram(guestPath, elf)) return false;
 
-	StreamReader reader{ elf.data(), elf.size() };
-	Elf64_Program prg{};
-	if (!ReadElfHeaders(reader, prg)) return false;
+	LoadResult r{ mPrx.LoadModule(elf) };
 
-	std::vector<uint32_t> mappedSegs{};
-	uint32_t segEnd{};
-	if (!loadSegments(reader, prg, mNextPrxAddr, mappedSegs, segEnd)) return false;
-	mNextPrxAddr = segEnd;
-
-	for (const Elf64_Phdr& p : prg.phdrs)
-		if (p.type == PT_SCE_PPURELA)
-			if (!applyPrxRelocs(reader, p, mappedSegs)) return false;
-
-	const Elf64_Phdr& text{ prg.phdrs[0] };
-	const uint32_t infoAddr{ mappedSegs[0] + static_cast<uint32_t>(text.paddr - text.offset) };
-
-	PrxModuleInfo prxInfo{};
-	if (!ReadPrxModuleInfo(infoAddr, mMemory, prxInfo)) return false;
-
-	Module m{};
-	m.name = std::string{ prxInfo.name, MODULE_NAME_MAX_LEN };
-	m.base = mappedSegs[0];
-	m.toc = prxInfo.toc;
-
-	const LibTables tables{ prxInfo.exportsStart, prxInfo.exportsEnd,
-		prxInfo.importsStart, prxInfo.importsEnd };
-
-	if (!mModules.Add(std::move(m), tables)) return false;
-
-	return mModules.BindRemaining();
+	return r.status == PrxStatus::Success;
 }
 
 bool
@@ -168,15 +146,15 @@ Process::CallGuest(
 
 bool
 Process::StartModules() {
-	for (const Module& m : mModules.Modules()) {
-		if (!m.startOpd) continue;
+	//for (const Module& m : mModules.Modules()) {
+	//	if (!m.startOpd) continue;
 
-		uint64_t result{ 0 };
-		if (!CallGuest(m.startOpd, 0, 0, result)) {
-			printf("module_start of %s failed!\n", m.name.c_str());
-			return false;
-		}
-	}
+	//	uint64_t result{ 0 };
+	//	if (!CallGuest(m.startOpd, 0, 0, result)) {
+	//		printf("module_start of %s failed!\n", m.name.c_str());
+	//		return false;
+	//	}
+	//}
 
 	return true;
 }
@@ -215,59 +193,6 @@ Process::loadElfProgram(
 
 	return true;
 }
-
-bool
-Process::loadSegments(
-	StreamReader& reader,
-	Elf64_Program& prg,
-	uint32_t base,
-	std::vector<uint32_t>& segs,
-	uint32_t& segEnd) {
-	if (!reader.GetPtr()) return false;
-	segs.clear();
-	segEnd = base;
-
-	for (const Elf64_Phdr& p : prg.phdrs) {
-		if (p.memsz == 0) continue;
-
-		switch (p.type) {
-		case PT_LOAD: {
-			const uint64_t addr{ base ? segEnd : p.vaddr };
-			const uint64_t end{ LcAlignUp<uint64_t>(addr + p.memsz, GuestMem::kPageSize) };
-
-			if (p.filesz > p.memsz || end >= GuestMem::kSize)
-				return false;
-
-			if (!mMemory.MapRange(static_cast<uint32_t>(addr), static_cast<uint32_t>(p.memsz)))
-				return false;
-
-			reader.SetPosition(p.offset);
-			reader.ReadBytes(mMemory.Base() + addr, p.filesz);
-
-			segs.push_back(static_cast<uint32_t>(addr));	// the real address, not the page-aligned one
-			if (end > segEnd) segEnd = static_cast<uint32_t>(end);
-		} break;
-		case PT_TLS: {
-			if (p.filesz > p.memsz) return false;
-
-			const uint64_t addr{ base ? base + p.vaddr : p.vaddr };
-			if (addr + p.filesz > GuestMem::kSize) return false;
-
-			mTlsTemplate.guestAddr.guestAddr = static_cast<uint32_t>(addr);
-			mTlsTemplate.fileSize = static_cast<uint32_t>(p.filesz);
-			mTlsTemplate.memorySize = static_cast<uint32_t>(p.memsz);
-			mTlsTemplate.alignment = static_cast<uint32_t>(std::max<uint64_t>(p.align, 1));
-		} break;
-		case PT_SCE_LICINFO_1: {
-			if (!ReadProcParams(reader, p, mProcParams)) return false;
-		} break;
-		default: break;
-		}
-	}
-
-	return !segs.empty();
-}
-
 
 bool
 Process::applyPrxRelocs(

@@ -1,4 +1,4 @@
-#include <PS3Player/Emu/Module/ModuleList.h>
+#include <PS3Player/LV2/Module/ModuleList.h>
 #include <PS3Player/Core/GuestMem.h>
 
 #include <utility>
@@ -148,7 +148,7 @@ ModuleList::readExports(
 			&& mMem.IsCommitted(addrs, numFunc * 4))) return false;
 
 		// name == 0 is the special entry holding module_start / module_stop
-		const std::string library{ namePtr ? readString(namePtr) : std::string{} };
+		const std::string library{ namePtr ? mMem.ReadString(namePtr) : std::string{} };
 
 		for (uint32_t i{ 0 }; i < numFunc; ++i) {
 			const uint32_t nid{ mMem.Read32(nids + i * 4) };
@@ -192,7 +192,7 @@ ModuleList::readImports(
 		if (numFunc && !(mMem.IsCommitted(nids, numFunc * 4)
 			&& mMem.IsCommitted(slots, numFunc * 4))) return false;
 
-		const std::string library{ readString(namePtr) };
+		const std::string library{ mMem.ReadString(namePtr) };
 		if (library.empty()) return false;
 
 		for (uint32_t i{ 0 }; i < numFunc; ++i) {
@@ -229,18 +229,4 @@ ModuleList::FindExport(
 
 	const auto func{ lib->second.find(nid) };
 	return func == lib->second.end() ? 0 : func->second;
-}
-
-std::string
-ModuleList::readString(
-	uint32_t addr) const {
-	std::string out{};
-
-	while (out.size() < 256 && mMem.IsCommitted(addr, 1)) {
-		const char c{ static_cast<char>(mMem.Read8(addr++)) };
-		if (!c) break;
-		out += c;
-	}
-
-	return out;
 }

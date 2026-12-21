@@ -5,6 +5,9 @@
 #include <thread>
 #include <unordered_map>
 #include <chrono>
+#include <unordered_set>
+
+#define LV2_ENABLE_ARG_LOGGING 1
 
 typedef addr_t sys_addr_t;
 

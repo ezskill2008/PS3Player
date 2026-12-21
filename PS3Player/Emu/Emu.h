@@ -3,6 +3,7 @@
 #include <libPs3Core/Include/Crypt/KeyLoader.h>
 #include <libPs3Core/Include/Firmware/UpdatePup.h>
 
+#include <PS3Player/LV2/Kernel/SysTypes.h>
 #include <PS3Player/Vfs/Vfs.h>
 
 #include <memory>

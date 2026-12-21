@@ -33,27 +33,171 @@ struct SPEState {
 
 template<typename T>
 struct ptr_t {
-	uint32_t	guestAddr{};
+    uint32_t guestAddr{};
 
-	ptr_t() = default;
-	constexpr ptr_t(uint64_t value) : guestAddr(static_cast<uint32_t>(value)) {}
-	constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
+    using ptrType = T;
+    static constexpr size_t ptrSize = sizeof(T);
 
-	using ptrType = T;
-	constexpr static size_t ptrSize{ sizeof(T) };
+    constexpr ptr_t() = default;
+
+    constexpr ptr_t(int32_t addr)
+        : guestAddr(static_cast<uint32_t>(addr)) {
+    }
+
+    constexpr ptr_t(uint32_t addr)
+        : guestAddr(addr) {
+    }
+
+    constexpr ptr_t(uint64_t addr)
+        : guestAddr(static_cast<uint32_t>(addr)) {
+    }
+
+    constexpr ptr_t operator+(uint32_t offset) const {
+        return ptr_t{ guestAddr + offset };
+    }
+
+    constexpr ptr_t operator-(uint32_t offset) const {
+        return ptr_t{ guestAddr - offset };
+    }
+
+    constexpr ptr_t& operator+=(uint32_t offset) {
+        guestAddr += offset;
+        return *this;
+    }
+
+    constexpr ptr_t& operator-=(uint32_t offset) {
+        guestAddr -= offset;
+        return *this;
+    }
+
+    constexpr int64_t operator-(ptr_t other) const {
+        return static_cast<int64_t>(guestAddr) - other.guestAddr;
+    }
+
+    constexpr ptr_t& operator++() {
+        ++guestAddr;
+        return *this;
+    }
+
+    constexpr ptr_t operator++(int) {
+        ptr_t old = *this;
+        ++(*this);
+        return old;
+    }
+
+    constexpr ptr_t& operator--() {
+        --guestAddr;
+        return *this;
+    }
+
+    constexpr ptr_t operator--(int) {
+        ptr_t old = *this;
+        --(*this);
+        return old;
+    }
+
+    constexpr bool operator==(ptr_t other) const {
+        return guestAddr == other.guestAddr;
+    }
+
+    constexpr bool operator!=(ptr_t other) const {
+        return guestAddr != other.guestAddr;
+    }
+
+    constexpr bool operator<(ptr_t other) const {
+        return guestAddr < other.guestAddr;
+    }
+
+    constexpr bool operator>(ptr_t other) const {
+        return guestAddr > other.guestAddr;
+    }
+
+    constexpr bool operator<=(ptr_t other) const {
+        return guestAddr <= other.guestAddr;
+    }
+
+    constexpr bool operator>=(ptr_t other) const {
+        return guestAddr >= other.guestAddr;
+    }
+
+    constexpr bool operator==(uint32_t addr) const {
+        return guestAddr == addr;
+    }
+
+    constexpr bool operator!=(uint32_t addr) const {
+        return guestAddr != addr;
+    }
+
+    constexpr bool operator<(uint32_t addr) const {
+        return guestAddr < addr;
+    }
+
+    constexpr bool operator>(uint32_t addr) const {
+        return guestAddr > addr;
+    }
+
+    constexpr bool operator<=(uint32_t addr) const {
+        return guestAddr <= addr;
+    }
+
+    constexpr bool operator>=(uint32_t addr) const {
+        return guestAddr >= addr;
+    }
+
+    explicit constexpr operator uint32_t() const {
+        return guestAddr;
+    }
 };
 
 template<>
 struct ptr_t<void> {
-	uint32_t	guestAddr{};
+    uint32_t guestAddr{};
 
-	ptr_t() = default;
-	constexpr ptr_t(int32_t addr) : guestAddr(static_cast<uint32_t>(addr)) {}
-	constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
-	constexpr ptr_t(uint64_t value) : guestAddr(static_cast<uint32_t>(value)) {}
+    using ptrType = void;
+    static constexpr size_t ptrSize = 0;
 
-	using ptrType = void;
-	constexpr static size_t ptrSize{ 0 };
+    constexpr ptr_t() = default;
+    constexpr ptr_t(int32_t addr) : guestAddr(static_cast<uint32_t>(addr)) {}
+    constexpr ptr_t(uint32_t addr) : guestAddr(addr) {}
+    constexpr ptr_t(uint64_t addr) : guestAddr(static_cast<uint32_t>(addr)) {}
+
+    constexpr ptr_t operator+(uint32_t offset) const {
+        return ptr_t{ guestAddr + offset };
+    }
+
+    constexpr ptr_t operator-(uint32_t offset) const {
+        return ptr_t{ guestAddr - offset };
+    }
+
+    constexpr ptr_t& operator+=(uint32_t offset) {
+        guestAddr += offset;
+        return *this;
+    }
+
+    constexpr ptr_t& operator-=(uint32_t offset) {
+        guestAddr -= offset;
+        return *this;
+    }
+
+    constexpr bool operator==(ptr_t other) const {
+        return guestAddr == other.guestAddr;
+    }
+
+    constexpr bool operator!=(ptr_t other) const {
+        return guestAddr != other.guestAddr;
+    }
+
+    constexpr bool operator==(uint32_t addr) const {
+        return guestAddr == addr;
+    }
+
+    constexpr bool operator!=(uint32_t addr) const {
+        return guestAddr != addr;
+    }
+
+    explicit constexpr operator uint32_t() const {
+        return guestAddr;
+    }
 };
 
 using addr_t = ptr_t<void>;
