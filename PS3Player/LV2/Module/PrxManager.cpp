@@ -9,14 +9,12 @@
 #include <unordered_set>
 
 namespace {
-
 constexpr uint32_t kExportEntrySize{ 0x1C };
 constexpr uint32_t kImportEntrySize{ 0x2C };
 
-constexpr uint16_t kExportLibraryFlag{ 0x0001 };
-constexpr uint16_t kExportManagementFlag{ 0x8000 };
 
-constexpr uint32_t kHLEStubSize{ 16 };
+constexpr uint32_t kNidModuleStart{ 0xBC9A0086 };
+constexpr uint32_t kNidModuleStop{ 0xAB779874 };
 
 constexpr uint32_t
 encodeHleCall(uint32_t index) {
@@ -71,7 +69,7 @@ readImportEntry(
 	if (!validRange(mem, address, sizeof(entry)))
 		return false;
 
-	entry.size = mem.Read16(address + 0x00);
+	entry.size = mem.Read8(address + 0x00);
 	entry.version = mem.Read16(address + 0x02);
 	entry.attributes = mem.Read16(address + 0x04);
 	entry.numFunctions = mem.Read16(address + 0x06);
@@ -120,6 +118,11 @@ translateModuleAddress(
 		originalBegin + module.elf.imageSize
 	};
 
+	// Already relocated.
+	if (address >= module.elf.base &&
+		address - module.elf.base < module.elf.imageSize)
+		return address;
+
 	if (address < originalBegin || address >= originalEnd)
 		return address;
 
@@ -137,6 +140,110 @@ translateModuleAddress(
 
 PRXManager::~PRXManager() {
 	Reset();
+}
+
+bool
+PRXManager::Init() {
+	constexpr uint32_t size{ kMaxStubCount * kStubSize };
+
+	return mMemory.MapRange(kStubBase, size) &&
+		mStubAlloc.Initialize(mMemory, kStubBase, size);
+}
+
+LoadResult
+PRXManager::LoadExecutable(
+	std::span<uint8_t> image) {
+	if (image.empty())
+		return PrxStatus::InvalidArgument;
+
+	StreamReader reader{ image.data(), image.size() };
+	Elf64_Program program{};
+
+	if (!ReadElfHeaders(reader, program) || program.ehdr.type != ET_EXEC)
+		return PrxStatus::InvalidELF;
+
+	SysPrxParam prxParams{};
+
+	if (!ReadPrxParams(reader, program, prxParams))
+		return PrxStatus::InvalidModuleInfo;
+
+	auto module{ std::make_unique<ModuleInfo>() };
+
+	module->id = allocateModuleID();
+	module->name = "EBOOT.BIN";
+	module->type = ModuleType::Executable;
+	module->elf = mElfLoader.LoadExecutable(image);
+
+	if (module->elf.segments.empty()) {
+		mElfLoader.Unload(module->elf);
+		return PrxStatus::InvalidELF;
+	}
+
+	// ElfLoader looks for the PS4 segment type, so read the PS3 one here.
+	for (const Elf64_Phdr& phdr : program.phdrs) {
+		SysProcessParam params{};
+
+		if (ReadProcParams(reader, phdr, params))
+			module->elf.processParams = params;
+	}
+
+	module->state = ModuleState::Loaded;
+	module->base.guestAddr = module->elf.base;
+	module->entry.guestAddr = module->elf.entry;
+	module->exportTable.begin.guestAddr = prxParams.libEntStart;
+	module->exportTable.end.guestAddr = prxParams.libEntEnd;
+	module->importTable.begin.guestAddr = prxParams.libStubStart;
+	module->importTable.end.guestAddr = prxParams.libStubEnd;
+
+	const ModuleId id{ module->id };
+	ModuleInfo& info{ *module };
+
+	mModules.emplace(id, std::move(module));
+
+	PrxStatus status{ parseExports(info) };
+
+	if (status == PrxStatus::Success)
+		status = parseImports(info);
+
+	if (status == PrxStatus::Success)
+		status = LinkAll().status;
+
+	if (status != PrxStatus::Success) {
+		UnloadModule(id);
+		return status;
+	}
+
+	return { PrxStatus::Success, id };
+}
+
+PrxStatus
+PRXManager::BindMissingImports() {
+	for (auto& [id, library] : mImports) {
+		for (ImportFunction& function : library->functions) {
+			if (!function.resolved &&
+				!bindStub(library->name, function, nullptr))
+				return PrxStatus::MemoryAllocationFailed;
+		}
+	}
+
+	return PrxStatus::Success;
+}
+
+bool
+PRXManager::CallHle(
+	uint32_t index,
+	PPUThread& thread) const {
+	if (index >= mHLEStubs.size())
+		return false;
+
+	const HLEStub& stub{ mHLEStubs[index] };
+
+	if (!stub.function) {
+		printf("Unimplemented import: %s 0x%08X\n", stub.library.c_str(), stub.nid);
+		return false;
+	}
+
+	return stub.function(thread);
 }
 
 LoadResult
@@ -194,6 +301,16 @@ PRXManager::LoadModule(
 
 		if (status != PrxStatus::Success) {
 			UnloadModule(id);
+			result.status = status;
+			return result;
+		}
+	}
+
+	// Patch imports of earlier modules (EBOOT.BIN) that this one exports.
+	if (options.link) {
+		status = LinkAll().status;
+
+		if (status != PrxStatus::Success) {
 			result.status = status;
 			return result;
 		}
@@ -358,8 +475,12 @@ PRXManager::UnregisterLibrary(
 		}
 	}
 
-	mExportLookup.erase(it->second->name);
-	mHleLookup.erase(it->second->name);
+	for (auto* lookup : { &mExportLookup, &mHleLookup }) {
+		const auto named{ lookup->find(it->second->name) };
+
+		if (named != lookup->end() && named->second == id)
+			lookup->erase(named);
+	}
 
 	if (auto owner = mModules.find(it->second->owner);
 		owner != mModules.end()) {
@@ -454,8 +575,7 @@ PRXManager::RegisterHLELibrary(
 	if (hle.name.empty())
 		return PrxStatus::InvalidArgument;
 
-	if (mHleLookup.contains(hle.name) ||
-		mExportLookup.contains(hle.name)) {
+	if (mHleLookup.contains(hle.name)) {
 		return PrxStatus::LibraryAlreadyRegistered;
 	}
 
@@ -631,7 +751,7 @@ PRXManager::UnlinkModule(
 		LibraryImport& library{ *it->second };
 
 		for (ImportFunction& function : library.functions) {
-			if (function.resolved &&
+			if ((function.resolved || function.opd) &&
 				function.entry.guestAddr &&
 				mMemory.IsCommitted(function.entry.guestAddr, 4)) {
 
@@ -789,6 +909,10 @@ PRXManager::Reset() {
 		mElfLoader.Unload(module->elf);
 
 	mModules.clear();
+	mHLEStubs.clear();
+
+	// Reuse the stub area. Does nothing useful before Init().
+	mStubAlloc.Initialize(mMemory, kStubBase, kMaxStubCount * kStubSize);
 
 	mNextModuleID = 1;
 	mNextLibraryID = 1;
@@ -929,7 +1053,25 @@ PRXManager::parseExports(
 		cursor += entrySize;
 
 		// Non-library entries include special module-management exports.
-		if (!(entry.attributes & kExportLibraryFlag)) {
+		if (!entry.name) {
+			const uint32_t nids{ translateModuleAddress(module, entry.nidTable) };
+			const uint32_t values{ translateModuleAddress(module, entry.entryTable) };
+			const uint32_t total{
+				static_cast<uint32_t>(entry.numFunctions) + entry.numVariables };
+
+			if (!validArray(mMemory, nids, total) ||
+				!validArray(mMemory, values, total))
+				return PrxStatus::InvalidModuleInfo;
+
+			for (uint32_t i{ 0 }; i < entry.numFunctions; ++i) {
+				const uint32_t nid{ mMemory.Read32(nids + i * 4) };
+				const uint32_t opd{
+					translateModuleAddress(module, mMemory.Read32(values + i * 4)) };
+
+				if (nid == kNidModuleStart) module.start.guestAddr = opd;
+				else if (nid == kNidModuleStop) module.stop.guestAddr = opd;
+			}
+
 			continue;
 		}
 
@@ -947,7 +1089,7 @@ PRXManager::parseExports(
 
 		std::string name{ mMemory.ReadString(nameAddress) };
 
-		if (!name.c_str())
+		if (name.empty())
 			return PrxStatus::InvalidModuleInfo;
 
 		const uint32_t count{
@@ -1050,7 +1192,7 @@ PRXManager::parseImports(
 
 		std::string name{ mMemory.ReadString(nameAddress) };
 		
-		if (!name.c_str())
+		if (name.empty())
 			return PrxStatus::InvalidModuleInfo;
 
 		if (!validArray(mMemory, nidAddress, entry.numFunctions) ||
@@ -1080,8 +1222,6 @@ PRXManager::parseImports(
 					mMemory.Read32(entryAddress + i * 4))
 			};
 
-			if (!stubAddress)
-				return PrxStatus::InvalidModuleInfo;
 
 			ImportFunction function{};
 
@@ -1427,42 +1567,34 @@ PRXManager::applyRelocations(
 }
 
 PrxStatus
-PRXManager::applyRelocations(
-	ModuleInfo& module,
-	std::span<uint8_t> image) {
-	if (module.elf.segments.empty())
-		return PrxStatus::InvalidELF;
-
-	// TODO:
-	// Parse PT_SCE_PPURELA and/or the relevant relocation sections.
-	// Apply relocations before parsing/linking imports and exports.
-
-	return PrxStatus::Success;
-}
-
-PrxStatus
 PRXManager::resolveImport(
 	LibraryImport& library,
 	ImportFunction& imported) {
-
-	const LibraryExport* exported{
-		findMatchingExport(library)
-	};
-
-	if (!exported)
-		return PrxStatus::LibraryNotFound;
-
-	const ExportFunction* function{
-		FindExport(exported->id, imported.id)
-	};
-
-	if (!function)
-		return PrxStatus::FunctionNotFound;
-
 	if (!imported.entry.guestAddr ||
 		!mMemory.IsCommitted(imported.entry.guestAddr, 4)) {
 		return PrxStatus::InvalidFunction;
 	}
+
+	// HLE wins, per NID. Everything else comes from the guest library.
+	const LibraryExport* exported{ nullptr };
+	const ExportFunction* function{ nullptr };
+
+	for (const auto* lookup : { &mHleLookup, &mExportLookup }) {
+		const auto named{ lookup->find(library.name) };
+
+		if (named == lookup->end())
+			continue;
+
+		function = FindExport(named->second, imported.id);
+
+		if (function) {
+			exported = mExports.at(named->second).get();
+			break;
+		}
+	}
+
+	if (!function)
+		return PrxStatus::FunctionNotFound;
 
 	if (function->type == FunctionType::Guest) {
 		const PrxStatus status{
@@ -1472,76 +1604,54 @@ PRXManager::resolveImport(
 		if (status != PrxStatus::Success)
 			return status;
 
-		imported.type = FunctionType::Guest;
-		imported.address.guestAddr =
-			function->address.guestAddr;
+		imported.address.guestAddr = function->address.guestAddr;
 	}
 	else {
 		if (!function->hle)
 			return PrxStatus::InvalidFunction;
 
-		if (mHLEStubs.size() >= UINT32_MAX)
+		if (!bindStub(library.name, imported, function->hle))
 			return PrxStatus::MemoryAllocationFailed;
 
-		const uint32_t index{
-			static_cast<uint32_t>(mHLEStubs.size())
-		};
-
-		const uint32_t opd{
-			mStubAlloc.Allocate(kHLEStubSize, 4)
-		};
-
-		if (!opd)
-			return PrxStatus::MemoryAllocationFailed;
-
-		const uint32_t entry{ opd + 8 };
-
-		// OPD
-		mMemory.Write32(opd + 0, entry);
-		mMemory.Write32(opd + 4, 0);
-
-		// HLE_CALL index
-		mMemory.Write32(entry, encodeHleCall(index));
-
-		// blr
-		mMemory.Write32(entry + 4, 0x4E800020);
-
-		mHLEStubs.push_back({
-			library.name,
-			imported.id,
-			function->hle
-			});
-
-		// Replace the guest import slot with the new OPD.
-		mMemory.Write32(imported.entry.guestAddr, opd);
-
-		imported.type = FunctionType::HLE;
-		imported.address.guestAddr = opd;
 		imported.hle = function->hle;
 	}
 
+	imported.type = function->type;
 	imported.library = exported->id;
 	imported.resolved = true;
 
 	return PrxStatus::Success;
 }
 
-const LibraryExport*
-PRXManager::findMatchingExport(
-	const LibraryImport& imported) const {
-	const LibraryExport* exported{
-		FindExportLibrary(imported.name)
-	};
+bool
+PRXManager::bindStub(
+	const std::string& library,
+	ImportFunction& function,
+	HLEFunction hle) {
+	if (!function.opd) {
+		const uint32_t opd{ mStubAlloc.Allocate(kStubSize, kStubSize) };
 
-	if (!exported)
-		return nullptr;
+		if (!opd)
+			return false;
 
-	// Require an exact version match for now.
-	if (exported->version != imported.version)
-		return nullptr;
+		const uint32_t index{ static_cast<uint32_t>(mHLEStubs.size()) };
 
-	return exported;
+		mMemory.Write32(opd + 0, opd + 8);					// OPD: entry
+		mMemory.Write32(opd + 4, 0);						// OPD: toc
+		mMemory.Write32(opd + 8, encodeHleCall(index));
+		mMemory.Write32(opd + 12, 0x4E800020);				// blr
+
+		mHLEStubs.push_back({ library, function.id, hle });
+		function.opd = opd;
+	}
+	else {
+		mHLEStubs[(function.opd - kStubBase) / kStubSize].function = hle;
+	}
+
+	mMemory.Write32(function.entry.guestAddr, function.opd);
+	return true;
 }
+
 
 PrxStatus
 PRXManager::patchImportStub(

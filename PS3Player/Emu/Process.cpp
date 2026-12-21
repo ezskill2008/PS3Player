@@ -5,6 +5,7 @@
 
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
+	mPrx.Reset();	// writes guest memory, so before Release()
 	mMemory.Release();
 }
 
@@ -16,12 +17,7 @@ Process::Init() {
 	mPPU.process = this;
 	mPPU.guestMem = &mMemory;
 
-	int r{ _sys_init_tls_memory(mPPU) };
-	if (r != CELL_OK) return false;
-	
-	mPrx.Reset();
-
-	return true;
+	return mPrx.Init();
 }
 
 bool
@@ -29,40 +25,32 @@ Process::LoadExecutable(
 	const char* guestPath) {
 	if (!guestPath) return false;
 
-	return true;
-
 	std::vector<uint8_t> elf{};
 	if (!loadElfProgram(guestPath, elf)) return false;
 
-	StreamReader reader{ elf.data(), elf.size() };
-	Elf64_Program prg{};
-	if (!ReadElfHeaders(reader, prg)) return false;
+	const LoadResult loaded{ mPrx.LoadExecutable(elf) };
+	if (!loaded) {
+		printf("LoadExecutable failed, PrxStatus %u\n", static_cast<uint32_t>(loaded.status));
+		return false;
+	}
 
-	std::vector<uint32_t> mappedSegs{};
-	uint32_t segEnd{};
-	//if (!loadSegments(reader, prg, 0, mappedSegs, segEnd)) return false;
+	const LoadedELF& exe{ mPrx.GetModule(loaded.id)->elf };
 
-	if (!(mappedSegs.size() && segEnd > 0)) return false;
-	if (prg.ehdr.type != ET_EXEC) return false;
+	Elf64_Opd opd{};
+	if (!ReadOpd(mMemory, exe.entry, opd)) return false;
 
-	// declare readOpd in Elf.h
-	if (!ReadOpd(mMemory, static_cast<uint32_t>(prg.ehdr.entry), prg.opd)) return false;
+	if (exe.processParams) mProcParams = *exe.processParams;
+	if (!mProcParams.primaryStackSize) mProcParams.primaryStackSize = 0x100000;
 
-	SysPrxParam prxParams{};
-	if (!ReadPrxParams(reader, prg, prxParams)) return false;
+	if (exe.tls) {
+		mTlsTemplate.guestAddr.guestAddr = exe.tls->address;
+		mTlsTemplate.fileSize = exe.tls->fileSize;
+		mTlsTemplate.memorySize = exe.tls->memorySize;
+		mTlsTemplate.alignment = exe.tls->alignment;
+	}
 
-	Module module{};
-	module.name = "EBOOT.BIN";
-	module.base = 0;
-	module.toc = prg.opd.toc;
-
-	const LibTables tables{ prxParams.libEntStart, prxParams.libEntEnd,
-		prxParams.libStubStart, prxParams.libStubEnd };
-
-	//if (!mModules.Add(std::move(module), tables)) return false;
-	//if (!mModules.BindRemaining()) return false;
-
-	const uint32_t stackSize{ (mProcParams.primaryStackSize + 0xFFFF) & ~0xFFFFu };
+	// After the EXEC: an earlier allocation would take its fixed address.
+	if (_sys_init_tls_memory(mPPU) != CELL_OK) return false;
 
 	if (!mMemory.MapRange(kStackBase, mProcParams.primaryStackSize)) return false;
 
@@ -80,9 +68,9 @@ Process::LoadExecutable(
 	mMemory.Write32(kArgBase + 0x0C, 0);			// aux vector terminator
 
 	mPPU.threadPriority = mProcParams.primaryPrio;
-	mPPU.reg.pc = prg.opd.entryPc;
+	mPPU.reg.pc = opd.entryPc;
 	mPPU.reg.gpr[1] = (kStackBase + mProcParams.primaryStackSize - 0x200) & ~0xFull;
-	mPPU.reg.gpr[2] = prg.opd.toc;
+	mPPU.reg.gpr[2] = opd.toc;
 	mPPU.reg.gpr[3] = 1;						// argc
 	mPPU.reg.gpr[4] = kArgBase;					// argv
 	mPPU.reg.gpr[5] = kArgBase + 0x08;			// envp
@@ -156,7 +144,7 @@ Process::StartModules() {
 	//	}
 	//}
 
-	return true;
+	return mPrx.BindMissingImports() == PrxStatus::Success;
 }
 
 bool

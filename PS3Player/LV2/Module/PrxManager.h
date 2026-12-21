@@ -123,6 +123,7 @@ struct ImportFunction {
 	addr_t			entry{};
 	bool			resolved{ false };
 	LibraryId		library{ kInvalidLibrary };
+	uint32_t		opd{ 0 };	// HLE / missing stub, 0 if none was made
 	FunctionType	type{ FunctionType::Guest };
 	union {
 		addr_t		address;
@@ -224,6 +225,9 @@ public:
 	constexpr static uint32_t kHleOpcode{ 1 };
 	constexpr static uint32_t kHleOpcodeMask{ 0xFC000000 };
 	constexpr static uint32_t kHleIndexMask{ 0x03FFFFFF };
+	constexpr static uint32_t kStubBase{ 0x20000000 };
+	constexpr static uint32_t kStubSize{ 0x10 };
+	constexpr static uint32_t kMaxStubCount{ 0x10000 };
 
 	explicit PRXManager(GuestMem& memory) : mMemory(memory) {}
 	~PRXManager();
@@ -234,6 +238,23 @@ public:
 	// -------------------------------------------------------------------------
 	// Module
 	// -------------------------------------------------------------------------
+
+	// Maps the stub area. Call once, after GuestMem::Initialize().
+	bool Init();
+
+	// ET_EXEC (EBOOT.BIN): maps at its fixed address, reads its libent/libstub
+	// tables and links whatever can already be resolved. Modules loaded later
+	// patch the remaining imports.
+	LoadResult LoadExecutable(std::span<uint8_t> image);
+
+	// Call after all boot modules are loaded. Imports nothing provides get a
+	// stub that reports library + NID when called.
+	PrxStatus BindMissingImports();
+
+	// Called for the HLE_CALL opcode. False if the function is not implemented.
+	bool CallHle(
+		uint32_t index,
+		PPUThread& thread) const;
 
 	LoadResult LoadModule(
 		std::span<uint8_t> image,
@@ -370,8 +391,10 @@ private:
 		LibraryImport& library,
 		ImportFunction& function);
 
-	const LibraryExport* findMatchingExport(
-		const LibraryImport& library) const;
+	bool bindStub(
+		const std::string& library,
+		ImportFunction& function,
+		HLEFunction hle);
 
 	PrxStatus patchImportStub(
 		const ImportFunction& import,

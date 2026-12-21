@@ -1,13 +1,12 @@
 #pragma once
 #include <libPs3Core/Include/IO/StreamReader.h>
 
-#include <PS3Player/Core/GuestMem.h>
+#include <PS3Player/LV2/Memory/GuestMem.h>
 #include <PS3Player/Emu/Emu.h>
 #include <PS3Player/Emu/Tls.h>
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/Module/Elf.h>
 #include <PS3Player/LV2/Module/PrxManager.h>
-#include <PS3Player/LV2/Module/ModuleList.h>
 #include <PS3Player/LV2/Module/ElfLoader.h>
 
 class Process {

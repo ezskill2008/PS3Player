@@ -1,6 +1,7 @@
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/PPU/PPUFetch.h>
 #include <PS3Player/LV2/Kernel/Syscall.h>
+#include <PS3Player/Emu/Process.h>
 #include <PS3Player/DissAsm/DissAsm.h>
 
 #include <tuple>
@@ -2555,7 +2556,7 @@ PPUCycle(
 	ppu.reg.pc = ppu.cia + 4;
 
 	if (isHleCall) {
-		//return HLECall(ppu, hleIndex);
+		return ppu.process->mPrx.CallHle(hleIndex, ppu);
 	}
 
 	if (!DecodeInstruction(ppu.inst, ppu.instData)) {
