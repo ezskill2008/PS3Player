@@ -2561,6 +2561,7 @@ PPUCycle(
 
 	if (!DecodeInstruction(ppu.inst, ppu.instData)) {
 		printf("Failed to decode instruction!\n");
+		PPUDump(ppu);
 		return false;
 	}
 
@@ -2569,16 +2570,21 @@ PPUCycle(
 	const instructionOp op{ insts[static_cast<uint32_t>(ppu.instData.mnemonic)] };
 	if (!op) {
 		printf("Above instruction is not implemented!");
+		PPUDump(ppu);
 		return false;
 	}
 
 	op(ppu);
 	++ppu.reg.timeBase;
 
-	if (ppu.exitReq) return false;
+	if (ppu.exitReq) {
+		PPUDump(ppu);
+		return false;
+	}
 	
 	if (ppu.memAccess) {
 		printf("Invalid memory access!\n");
+		PPUDump(ppu);
 		return false;
 	}
 

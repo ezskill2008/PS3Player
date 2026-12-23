@@ -45,9 +45,6 @@
     <ClCompile Include="Vfs\VfsHost.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LV2\Module\ModuleList.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="Emu\Module\Elf.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -90,6 +87,9 @@
     <ClCompile Include="LV2\Module\ElfLoader.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Kernel\sys_ss.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DissAsm\DissAsm.h">
@@ -117,9 +117,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Vfs\VfsHost.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="LV2\Module\ModuleList.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Module\Elf.h">
@@ -171,6 +168,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Module\ElfLoader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_ss.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

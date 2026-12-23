@@ -5,6 +5,6 @@ TODO("Not based on anything, just printf")
 int sys_tty_write(
 	PPUThread& thread,
 	uint32_t ch, 
-	const ptr_t<void> buf, 
+	char* buf, 
 	uint32_t len, 
-	ptr_t<uint32_t> pwritelen);
+	be<uint32_t>* pwritelen);

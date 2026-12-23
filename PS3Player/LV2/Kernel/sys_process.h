@@ -2,6 +2,11 @@
 #include <PS3Player/LV2/Kernel/SysTypes.h>
 #include <PS3Player/Emu/Tls.h>
 
+typedef uint32_t sys_pid_t;
+
+sys_pid_t sys_process_getpid(
+	PPUThread& thread);
+
 void sys_process_exit2(
 	PPUThread& thread,
 	int error_code);
@@ -9,7 +14,7 @@ void sys_process_exit2(
 //sizeof(buffer) = 0x40
 int _sys_process_get_paramsfo(
 	PPUThread& thread,
-	ptr_t<uint8_t> buffer);
+	uint8_t* buffer);
 
 //Custom
 

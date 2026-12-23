@@ -2,6 +2,7 @@
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <libPs3Core/Include/Crypt/DecryptSelf.h>
 #include <PS3Player/DissAsm/DissAsm.h>
+#include <filesystem>
 
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
@@ -49,7 +50,6 @@ Process::LoadExecutable(
 		mTlsTemplate.alignment = exe.tls->alignment;
 	}
 
-	// After the EXEC: an earlier allocation would take its fixed address.
 	if (_sys_init_tls_memory(mPPU) != CELL_OK) return false;
 
 	if (!mMemory.MapRange(kStackBase, mProcParams.primaryStackSize)) return false;
@@ -88,21 +88,20 @@ Process::LoadExecutable(
 	return true;
 }
 
-bool
+LoadResult
 Process::LoadModule(
 	const char* guestPath) {
-	if (!guestPath) return false;
+	if (!guestPath) return { PrxStatus::InvalidArgument };
 
 	std::vector<uint8_t> elf{};
-	if (!loadElfProgram(guestPath, elf)) return false;
+	if (!loadElfProgram(guestPath, elf)) return { PrxStatus::InvalidELF };
 
-	LoadResult r{ mPrx.LoadModule(elf) };
-
-	return r.status == PrxStatus::Success;
+	return mPrx.LoadModule(elf);
 }
 
 bool
 Process::CallGuest(
+	PPUThread& thread,
 	uint32_t opdAddr,
 	uint64_t arg0,
 	uint64_t arg1,
@@ -110,41 +109,44 @@ Process::CallGuest(
 	Elf64_Opd opd{};
 	if (!ReadOpd(mMemory, opdAddr, opd)) return false;
 
-	const PPURegisters saved{ mPPU.reg };
+	const PPURegisters saved{ thread.reg };
 
-	mPPU.reg.pc = opd.entryPc;
-	mPPU.reg.gpr[2] = opd.toc;
-	mPPU.reg.gpr[3] = arg0;
-	mPPU.reg.gpr[4] = arg1;
-	mPPU.reg.lr = kHostReturnAddr;
+	// New frame below the caller's, so its red zone isn't overwritten.
+	const uint64_t sp{ (saved.gpr[1] - 0x200) & ~0xFull };
+	mMemory.Write64(static_cast<uint32_t>(sp), saved.gpr[1]);	// back chain
+
+	thread.reg.pc = opd.entryPc;
+	thread.reg.gpr[1] = sp;
+	thread.reg.gpr[2] = opd.toc;
+	thread.reg.gpr[3] = arg0;
+	thread.reg.gpr[4] = arg1;
+	thread.reg.lr = kHostReturnAddr;
 
 	bool ok{ true };
-	while (mPPU.reg.pc != kHostReturnAddr) {
-		if (!PPUCycle(mPPU)) {
+	while (thread.reg.pc != kHostReturnAddr) {
+		if (!PPUCycle(thread)) {
 			ok = false;
 			break;
 		}
 	}
 
-	result = mPPU.reg.gpr[3];
-	mPPU.reg = saved;
+	result = thread.reg.gpr[3];
+
+	// Keep the registers on failure, so PPUDump shows where it stopped.
+	if (ok) {
+		const uint64_t timeBase{ thread.reg.timeBase };
+		thread.reg = saved;
+		thread.reg.timeBase = timeBase;	// time must not go backwards
+	}
 
 	return ok;
 }
 
 bool
 Process::StartModules() {
-	//for (const Module& m : mModules.Modules()) {
-	//	if (!m.startOpd) continue;
+	if (mPrx.BindMissingImports() != PrxStatus::Success) return false;
 
-	//	uint64_t result{ 0 };
-	//	if (!CallGuest(m.startOpd, 0, 0, result)) {
-	//		printf("module_start of %s failed!\n", m.name.c_str());
-	//		return false;
-	//	}
-	//}
-
-	return mPrx.BindMissingImports() == PrxStatus::Success;
+	return mPrx.StartAll(mPPU) == PrxStatus::Success;
 }
 
 bool
@@ -153,16 +155,21 @@ Process::loadElfProgram(
 	std::vector<uint8_t>& elf) {
 	if (!guestPath) return false;
 
-	std::unique_ptr<IFile> ebootBin;
-	if (mEmu.mVfs.Open(guestPath, CELL_FS_O_RDONLY, ebootBin) != CELL_OK) return false;
+	std::filesystem::path extPath{ guestPath };
+	if (extPath.extension() == ".sprx") {
+		extPath.replace_extension(".prx");
+	}
+
+	std::unique_ptr<IFile> file;
+	if (mEmu.mVfs.Open(extPath.string().c_str(), CELL_FS_O_RDONLY, file) != CELL_OK) return false;
 
 	VfsStat ebootStat{};
-	if (!ebootBin->Stat(ebootStat)) return false;
+	if (!file->Stat(ebootStat)) return false;
 	if (ebootStat.isDir) return false;
 
 	std::vector<uint8_t> data{};
 	data.resize(ebootStat.size);
-	int64_t got{ ebootBin->Read(data.data(), ebootStat.size) };
+	int64_t got{ file->Read(data.data(), ebootStat.size) };
 	if (got != ebootStat.size) return false;
 
 	ElfEncryption encryption{ LpsGetElfEncryption(data.data(), data.size()) };

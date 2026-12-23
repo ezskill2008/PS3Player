@@ -274,6 +274,9 @@ public:
 		uint64_t args = 0,
 		addr_t argp = 0);
 
+	// Starts every PRX that isn't running yet, in load order.
+	PrxStatus StartAll(PPUThread& thread);
+
 	const ModuleInfo* GetModule(ModuleId id) const;
 
 	ModuleInfo* GetModule(ModuleId id);

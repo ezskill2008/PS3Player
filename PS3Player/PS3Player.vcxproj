@@ -160,8 +160,8 @@
     <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_ss.cpp" />
     <ClCompile Include="LV2\Module\ElfLoader.cpp" />
-    <ClCompile Include="LV2\Module\ModuleList.cpp" />
     <ClCompile Include="LV2\Kernel\sys_prx.cpp" />
     <ClCompile Include="LV2\Kernel\sys_timer.cpp" />
     <ClCompile Include="LV2\Kernel\sys_tty.cpp" />
@@ -175,6 +175,7 @@
     <ClInclude Include="DissAsm\AsmStrings.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="LV2\Kernel\sys_ss.h" />
     <ClInclude Include="LV2\Module\ElfLoader.h" />
     <ClInclude Include="Emu\Tls.h" />
     <ClInclude Include="LV2\Kernel\SysTypes.h" />
@@ -191,7 +192,6 @@
     <ClInclude Include="Emu\PPU\PPUFetch.h" />
     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
     <ClInclude Include="Emu\Process.h" />
-    <ClInclude Include="LV2\Module\ModuleList.h" />
     <ClInclude Include="LV2\Kernel\sys_prx.h" />
     <ClInclude Include="LV2\Kernel\sys_timer.h" />
     <ClInclude Include="LV2\Kernel\sys_tty.h" />

@@ -1,7 +1,8 @@
 #include <PS3Player/LV2/Module/PrxManager.h>
-#include <libPs3Core/Include/IO/StreamReader.h>
 #include <PS3Player/Emu/Module/Elf.h>
+#include <PS3Player/Emu/Process.h>
 
+#include <libPs3Core/Include/IO/StreamReader.h>
 
 #include <algorithm>
 #include <cstring>
@@ -376,19 +377,101 @@ PRXManager::UnloadModule(
 
 PrxStatus
 PRXManager::StartModule(
-	PPUThread&,
-	ModuleId,
-	uint64_t,
-	addr_t) {
+	PPUThread& thread,
+	ModuleId id,
+	uint64_t args,
+	addr_t argp) {
+	ModuleInfo* module{ GetModule(id) };
+
+	if (!module || module->type != ModuleType::PRX)
+		return PrxStatus::InvalidModule;
+
+	if (module->state == ModuleState::Started)
+		return PrxStatus::AlreadyStarted;
+
+	if (module->state == ModuleState::Loaded)	// not linked yet
+		return PrxStatus::UnresolvedImport;
+
+	if (module->start.guestAddr) {
+		printf("Starting module %s\n", module->name.c_str());
+
+		uint64_t result{ 0 };
+
+		if (!thread.process->CallGuest(thread, module->start.guestAddr,
+			args, argp.guestAddr, result))
+			return PrxStatus::InternalError;
+
+		const int32_t code{ static_cast<int32_t>(result) };
+
+		if (code == 1) {	// SYS_PRX_NO_RESIDENT: ran, but doesn't stay active
+			module->state = ModuleState::Stopped;
+			return PrxStatus::Success;
+		}
+
+		if (code != 0) {
+			printf("module_start of %s returned 0x%08X\n",
+				module->name.c_str(), static_cast<uint32_t>(code));
+			return PrxStatus::InternalError;
+		}
+	}
+
+	module->state = ModuleState::Started;
 	return PrxStatus::Success;
 }
 
 PrxStatus
 PRXManager::StopModule(
-	PPUThread&,
-	ModuleId,
-	uint64_t,
-	addr_t) {
+	PPUThread& thread,
+	ModuleId id,
+	uint64_t args,
+	addr_t argp) {
+	ModuleInfo* module{ GetModule(id) };
+
+	if (!module || module->type != ModuleType::PRX)
+		return PrxStatus::InvalidModule;
+
+	if (module->state == ModuleState::Stopped)
+		return PrxStatus::AlreadyStopped;
+
+	if (module->state != ModuleState::Started)
+		return PrxStatus::ModuleNotStarted;
+
+	if (module->stop.guestAddr) {
+		uint64_t result{ 0 };
+
+		if (!thread.process->CallGuest(thread, module->stop.guestAddr,
+			args, argp.guestAddr, result))
+			return PrxStatus::InternalError;
+
+		if (static_cast<int32_t>(result) != 0)	// module refused to stop
+			return PrxStatus::InternalError;
+	}
+
+	module->state = ModuleState::Stopped;
+	return PrxStatus::Success;
+}
+
+PrxStatus
+PRXManager::StartAll(
+	PPUThread& thread) {
+	// IDs are handed out in order, so sorting them gives load order.
+	std::vector<ModuleId> ids{};
+
+	for (const auto& [id, module] : mModules) {
+		if (module->type == ModuleType::PRX &&
+			module->state == ModuleState::Linked)
+			ids.push_back(id);
+	}
+
+	std::sort(ids.begin(), ids.end());
+
+	for (const ModuleId id : ids) {
+		const PrxStatus status{ StartModule(thread, id) };
+
+		if (status != PrxStatus::Success)
+			return status;
+	}
+
 	return PrxStatus::Success;
 }
 

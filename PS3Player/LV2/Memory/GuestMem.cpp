@@ -279,6 +279,11 @@ GuestMem::IsCommitted(
 	return findMismatch(mPageCommitMap, first, count, true) == count;
 }
 
+bool
+GuestMem::IsCommitted(void* addr, uint32_t size) const {
+	return IsCommitted(ToGuest(addr), size);
+}
+
 std::string
 GuestMem::ReadString(uint32_t addr) const {
 	std::string out{};

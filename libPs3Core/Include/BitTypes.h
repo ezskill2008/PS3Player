@@ -1,6 +1,11 @@
 #pragma once
 #include <libPs3Core/Include/CoreTypes.h>
 
+#include <bit>
+#include <cstdint>
+#include <cstdlib>
+#include <type_traits>
+
 template<typename T>
 concept is_bitfield_compatible = std::is_integral_v<T> || std::is_enum_v<T>;
 
@@ -74,4 +79,30 @@ public:
 
 private:
 	Storage	storage;
+};
+
+template<typename T>
+class be {
+	static_assert(std::is_trivially_copyable_v<T>);
+	static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8);
+
+public:
+	be() = default;
+	be(T value) noexcept : mRaw{ swap(value) } {}
+
+	operator T() const noexcept { return swap(mRaw); }
+
+private:
+	static T swap(T v) noexcept {
+		if constexpr (sizeof(T) == 1)
+			return v;
+		else if constexpr (sizeof(T) == 2)
+			return std::bit_cast<T>(_byteswap_ushort(std::bit_cast<uint16_t>(v)));
+		else if constexpr (sizeof(T) == 4)
+			return std::bit_cast<T>(_byteswap_ulong(std::bit_cast<unsigned long>(v)));
+		else
+			return std::bit_cast<T>(_byteswap_uint64(std::bit_cast<uint64_t>(v)));
+	}
+
+	T mRaw;
 };

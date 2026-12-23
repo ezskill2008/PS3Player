@@ -23,8 +23,8 @@ struct LwMutexQueue {
 	uint32_t				controlAddr{ 0 };
 };
 
-std::mutex													lwLock;
-std::unordered_map<uint32_t, std::shared_ptr<LwMutexQueue>>	lwQueues;
+std::mutex													lwLock{};
+std::unordered_map<uint32_t, std::shared_ptr<LwMutexQueue>>	lwQueues{};
 uint32_t													lwNextId{ 1 };
 
 std::shared_ptr<LwMutexQueue>
@@ -40,9 +40,9 @@ selectLwMutexWaiter(LwMutexQueue& queue) {
 	if (queue.waiters.empty())
 		return nullptr;
 
-	auto it = queue.waiters.begin();
+	auto it{ queue.waiters.begin() };
 
-	if (queue.protocol == 3) {
+	if (queue.protocol == SYS_LWMUTEX_PROTOCOL_PRIO) {
 		// Lower PPU priority value means higher scheduling priority.
 		it = std::min_element(
 			queue.waiters.begin(),
@@ -52,7 +52,7 @@ selectLwMutexWaiter(LwMutexQueue& queue) {
 			});
 	}
 
-	LwWaiter* waiter = *it;
+	LwWaiter* waiter{ *it };
 	queue.waiters.erase(it);
 
 	return waiter;
@@ -61,26 +61,22 @@ selectLwMutexWaiter(LwMutexQueue& queue) {
 int
 _sys_lwmutex_create(
 	PPUThread& thread,
-	ptr_t<sys_lwmutex_pseudo_id_t> lwmutex,
+	be<sys_lwmutex_pseudo_id_t>* lwmutex,
 	uint32_t protocol,
-	ptr_t<sys_lwmutex_t> control,
+	sys_lwmutex_t* control,
 	int has_name,
 	uint64_t name) {
 #if LV2_ENABLE_ARG_LOGGING
 	printf("_sys_lwmutex_create(protocol:%u)\n", protocol);
 #endif
 
-	if (!(lwmutex.guestAddr && control.guestAddr)) return CELL_EINVAL;
-	if (protocol == 0 || protocol > 3) return CELL_EINVAL;
+	if (!(lwmutex && control)) return CELL_EINVAL;
+	if (protocol == 3 || protocol > 4) return CELL_EINVAL;
 
-	GuestMem& mem{ *thread.guestMem };
-	if (!(mem.IsCommitted(lwmutex.guestAddr, lwmutex.ptrSize)
-		&& mem.IsCommitted(control.guestAddr, control.ptrSize))) return CELL_EACCES;
-
-	auto queue = std::make_shared<LwMutexQueue>();
+	auto queue{ std::make_shared<LwMutexQueue>() };
 
 	queue->protocol = protocol;
-	queue->controlAddr = control.guestAddr;
+	queue->controlAddr = thread.guestMem->ToGuest(control);
 
 	// LV2 convention: a negative has_name indicates a supplied name.
 	if (has_name < 0) queue->name = name;
@@ -98,11 +94,10 @@ _sys_lwmutex_create(
 		lwQueues.emplace(id, queue);
 	}
 
-	mem.Write32(lwmutex.guestAddr, id);
+	*lwmutex = id;
 
 	return CELL_OK;
 }
-
 
 int
 _sys_lwmutex_destroy(
@@ -138,7 +133,6 @@ _sys_lwmutex_destroy(
 
 	return CELL_OK;
 }
-
 
 int
 _sys_lwmutex_lock(
@@ -176,7 +170,7 @@ _sys_lwmutex_lock(
 	if (timeout) {
 		awakened = waiter.cv.wait_for(
 			lock,
-			std::chrono::microseconds(timeout),
+			std::chrono::microseconds{ std::min(timeout, uint64_t{ 30ull * 24 * 60 * 60 * 1000000 }) },
 			[&waiter]() {
 				return waiter.woken;
 			});
@@ -207,7 +201,6 @@ _sys_lwmutex_lock(
 	return CELL_OK;
 }
 
-
 int
 _sys_lwmutex_unlock(
 	PPUThread& thread,
@@ -225,7 +218,7 @@ _sys_lwmutex_unlock(
 
 	if (queue->destroyed) return CELL_ESRCH;
 
-	if (LwWaiter* waiter = selectLwMutexWaiter(*queue)) {
+	if (LwWaiter* waiter{ selectLwMutexWaiter(*queue) }; waiter) {
 		// Direct handoff to the selected waiter.
 		waiter->woken = true;
 		waiter->cv.notify_one();
@@ -237,7 +230,6 @@ _sys_lwmutex_unlock(
 
 	return CELL_OK;
 }
-
 
 int
 _sys_lwmutex_trylock(
@@ -341,20 +333,15 @@ popMutexWaiter(Mutex& mutex) {
 int
 sys_mutex_create(
 	PPUThread& thread,
-	ptr_t<sys_mutex_t> mutex_id,
-	ptr_t<sys_mutex_attribute_t> attr) {
+	be<sys_mutex_t>* mutex_id,
+	sys_mutex_attribute_t* attr) {
 #if LV2_ENABLE_ARG_LOGGING
 	printf("sys_mutex_create()\n");
 #endif
-	if (!(mutex_id.guestAddr && attr.guestAddr)) return CELL_EFAULT;
+	if (!(mutex_id && attr)) return CELL_EFAULT;
 
-	GuestMem& mem{ *thread.guestMem };
-	if (!(mem.IsCommitted(mutex_id.guestAddr, mutex_id.ptrSize)
-		&& mem.IsCommitted(attr.guestAddr, attr.ptrSize))) return CELL_EFAULT;
-
-	// Guest memory is big endian, so read field by field.
-	const uint32_t protocol{ mem.Read32(attr.guestAddr + offsetof(sys_mutex_attribute_t, protocol)) };
-	const uint32_t recursive{ mem.Read32(attr.guestAddr + offsetof(sys_mutex_attribute_t, recursive)) };
+	const uint32_t protocol{ attr->protocol };
+	const uint32_t recursive{ attr->recursive };
 
 	if (protocol < 1 || protocol > 3) return CELL_EINVAL;
 	if (recursive != kMutexRecursive && recursive != kMutexNotRecursive) return CELL_EINVAL;
@@ -362,7 +349,7 @@ sys_mutex_create(
 	auto mutex{ std::make_shared<Mutex>() };
 	mutex->protocol = protocol;
 	mutex->recursive = recursive == kMutexRecursive;
-	mutex->name = mem.Read64(attr.guestAddr + offsetof(sys_mutex_attribute_t, name));
+	mutex->name = attr->name;
 
 	sys_mutex_t id{};
 
@@ -376,7 +363,7 @@ sys_mutex_create(
 		mtxObjects.emplace(id, mutex);
 	}
 
-	mem.Write32(mutex_id.guestAddr, id);
+	*mutex_id = id;
 
 	return CELL_OK;
 }
@@ -449,7 +436,7 @@ sys_mutex_trylock(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
 #if LV2_ENABLE_ARG_LOGGING
-	printf("sys_mutex_destroy(mutex_id:%u)\n", mutex_id);
+	printf("sys_mutex_trylock(mutex_id:%u)\n", mutex_id);
 #endif
 	auto mutex{ getMutex(mutex_id) };
 	if (!mutex) return CELL_ESRCH;
@@ -466,7 +453,7 @@ sys_mutex_unlock(
 	PPUThread& thread,
 	sys_mutex_t mutex_id) {
 #if LV2_ENABLE_ARG_LOGGING
-	printf("sys_mutex_destroy(mutex_id:%u)\n", mutex_id);
+	printf("sys_mutex_unlock(mutex_id:%u)\n", mutex_id);
 #endif
 	auto mutex{ getMutex(mutex_id) };
 	if (!mutex) return CELL_ESRCH;

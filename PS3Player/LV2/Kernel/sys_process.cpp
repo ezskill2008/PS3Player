@@ -1,9 +1,22 @@
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 
+#include <PS3Player/Emu/Process.h>
+
 constexpr static uint32_t	kTlsSize{ 0x40000 };
 addr_t						gTlsMemory{};
 uint32_t					gTlsOffset{};
+
+sys_pid_t
+sys_process_getpid(
+	PPUThread& thread) {
+
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_process_getpid()->%u\n", thread.process->mProcId);
+#endif
+
+	return thread.process->mProcId;
+}
 
 void
 sys_process_exit2(
@@ -11,14 +24,17 @@ sys_process_exit2(
 	int error_code) {
 	thread.exitReq = 1;
 	thread.exitCode = error_code;
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_process_exit2(%u)\n", error_code);
+#endif
 }
 
 int
 _sys_process_get_paramsfo(
 	PPUThread& thread,
-	ptr_t<uint8_t> buffer) {
+	uint8_t* buffer) {
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.IsCommitted(buffer.guestAddr, 0x40)) return CELL_EACCES;
+	if (!mem.IsCommitted(buffer, 0x40)) return CELL_EACCES;
 
 	uint8_t testBuffer[0x40]{
 		0x01,                         // 0x00
@@ -32,7 +48,7 @@ _sys_process_get_paramsfo(
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  // 0x38–0x3F
 	};
 
-	memcpy(mem.Base() + buffer.guestAddr, testBuffer, 0x40);
+	memcpy(buffer, testBuffer, 0x40);
 
 	return CELL_OK;
 }

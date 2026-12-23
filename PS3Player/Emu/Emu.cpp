@@ -87,14 +87,11 @@ Emulator::Run() {
 
 	printf("EMU: Starting process!\n\n");
 
-
 	while (!GetAsyncKeyState(VK_ESCAPE)) {
 		if (!PPUCycle(mProcess->mPPU)) {
 			break;
 		}
 	}
-
-	PPUDump(mProcess->mPPU);
 
 	printf("\nEMU: Process exited with code %u\n", mProcess->mPPU.exitCode);
 }

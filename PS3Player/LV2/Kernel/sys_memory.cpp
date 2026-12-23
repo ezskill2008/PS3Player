@@ -15,7 +15,7 @@ sys_memory_allocate(
 	PPUThread& thread,
 	size_t size,
 	uint64_t flags,
-	addr_t alloc_addr) {
+	be<uint32_t>* alloc_addr) {
 	GuestMem& mem{ *thread.guestMem };
 
 	if (!size) return CELL_EINVAL;
@@ -33,7 +33,8 @@ sys_memory_allocate(
 	alloc.start = addr;
 	alloc.size = static_cast<uint32_t>(size);
 
-	thread.guestMem->Write32(alloc_addr.guestAddr, addr);
+	if (!mem.IsCommitted(alloc_addr, sizeof(uint32_t))) return CELL_EACCES;
+	*alloc_addr = addr;
 	
 	std::lock_guard lock{ gMutex };
 	gMemAllocations[addr] = alloc;
@@ -44,12 +45,12 @@ sys_memory_allocate(
 int
 sys_memory_free(
 	PPUThread& thread,
-	addr_t start_addr) {
-	if (!start_addr.guestAddr) return CELL_EINVAL;
+	be<uint8_t>* start_addr) {
+	if (!start_addr) return CELL_EINVAL;
 
 	std::lock_guard lock{ gMutex };
 
-	auto it{ gMemAllocations.find(start_addr.guestAddr) };
+	auto it{ gMemAllocations.find(thread.guestMem->ToGuest(start_addr)) };
 	if (it == gMemAllocations.end()) return CELL_EINVAL;
 
 	const allocation& alloc{ it->second };
@@ -66,9 +67,9 @@ sys_memory_free(
 int
 sys_memory_get_user_memory_size(
 	PPUThread& thread,
-	ptr_t<sys_memory_info_t> mem_info) {
+	sys_memory_info_t* mem_info) {
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.IsCommitted(mem_info.guestAddr, mem_info.ptrSize)) return CELL_EACCES;
+	if (!mem.IsCommitted(mem_info, sizeof(sys_memory_info_t))) return CELL_EACCES;
 
 	constexpr uint32_t kTotal{ 0x0D500000 };
 
@@ -78,8 +79,8 @@ sys_memory_get_user_memory_size(
 		for (const auto& [addr, alloc] : gMemAllocations) used += alloc.size;
 	}
 
-	mem.Write32(mem_info.guestAddr, kTotal);
-	mem.Write32(mem_info.guestAddr + 0x04, kTotal > used ? kTotal - used : 0);
+	mem_info->total_user_memory = kTotal;
+	mem_info->available_user_memory = kTotal > used ? kTotal - used : 0;
 
 	return CELL_OK;
 }

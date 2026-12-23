@@ -18,7 +18,39 @@ typedef void(*systemCallFunc)(PPUThread& ppu);
 
 template<typename T>
 T readSyscallArg(PPUThread& thread, size_t index) {
-    return static_cast<T>(thread.reg.gpr[3 + index]);
+    const uint64_t raw{ thread.reg.gpr[3 + index] };
+
+    if constexpr (std::is_pointer_v<T>) {
+        const uint32_t addr{ static_cast<uint32_t>(raw) };
+
+        // Guest NULL must stay NULL, not become Base()
+        if (!addr) return nullptr;
+
+        return reinterpret_cast<T>(thread.guestMem->Base() + addr);
+    }
+    else {
+        return static_cast<T>(raw);
+    }
+}
+
+template<typename T>
+bool validSyscallArg(PPUThread& thread, size_t index) {
+    if constexpr (std::is_pointer_v<T>) {
+        using Pointee = std::remove_pointer_t<T>;
+
+        const uint32_t addr{ static_cast<uint32_t>(thread.reg.gpr[3 + index]) };
+        if (!addr) return true;   // the handler decides if NULL is allowed
+
+        // void* has no size, so only the first byte can be checked here
+        uint32_t size{ 1 };
+        if constexpr (!std::is_void_v<Pointee>)
+            size = static_cast<uint32_t>(sizeof(Pointee));
+
+        return thread.guestMem->IsCommitted(addr, size);
+    }
+    else {
+        return true;
+    }
 }
 
 template<typename T>
@@ -34,6 +66,11 @@ void invokeSyscallImpl(
     PPUThread& thread,
     Ret(*function)(PPUThread&, Args...),
     std::index_sequence<I...>) {
+    if (!(validSyscallArg<Args>(thread, I) && ...)) {
+        thread.reg.gpr[3] = syscallReturn(static_cast<int32_t>(CELL_EFAULT));
+        return;
+    }
+
     if constexpr (std::is_void_v<Ret>) {
         function(thread, readSyscallArg<Args>(thread, I)...);
     }
@@ -65,6 +102,8 @@ void syscallBinding(PPUThread& thread) {
 constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     std::array<systemCallFunc, 1024> arr{};
 
+    arr[1] = &syscallBinding<sys_process_getpid>;
+    
     arr[22] = &syscallBinding<sys_process_exit2>;
     
     arr[30] = &syscallBinding<_sys_process_get_paramsfo>;

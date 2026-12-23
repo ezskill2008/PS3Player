@@ -22,10 +22,12 @@ public:
 
 	bool Init();
 
-	bool LoadExecutable(const char* guestPath);        // SELF/ELF -> map segments, make main thread
-	bool LoadModule(const char* guestPath);            // PRX: returns after relocation + import resolve
+	bool LoadExecutable(const char* guestPath);					// SELF/ELF -> map segments, make main thread
+	LoadResult LoadModule(const char* guestPath);				// PRX: returns after relocation + import resolve
 
-	bool CallGuest(uint32_t opdAddr,
+	bool CallGuest(
+		PPUThread& thread,
+		uint32_t opdAddr,
 		uint64_t arg0,
 		uint64_t arg1,
 		uint64_t& result);
@@ -41,6 +43,7 @@ public:
 	PRXManager		mPrx{ mMemory };
 	LoadedELF		mEboot{};
 	LoadedELF		mLibLv2{};
+	uint32_t		mProcId{ 3 };//Random test value for now
 
 private:
 	bool loadElfProgram(const char* guestPath,

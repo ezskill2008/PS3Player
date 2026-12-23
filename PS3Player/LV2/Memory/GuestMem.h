@@ -65,6 +65,10 @@ public:
 		uint32_t addr,
 		uint32_t size) const;
 
+	bool IsCommitted(
+		void* addr,
+		uint32_t size) const;
+
 	inline uint8_t* Base() const { return mBase; }
 
 	uint8_t  Read8(uint32_t addr) const { return load<uint8_t>(addr); }
@@ -78,6 +82,12 @@ public:
 	void Write16(uint32_t addr, uint16_t v) { store<uint16_t>(addr, v); }
 	void Write32(uint32_t addr, uint32_t v) { store<uint32_t>(addr, v); }
 	void Write64(uint32_t addr, uint64_t v) { store<uint64_t>(addr, v); }
+
+	inline uint32_t ToGuest(const void* ptr) const {
+		if (!ptr) return 0;
+		return static_cast<uint32_t>(
+			static_cast<const uint8_t*>(ptr) - mBase);
+	}
 
 private:
 	template<typename T>

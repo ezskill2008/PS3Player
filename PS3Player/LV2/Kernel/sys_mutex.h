@@ -15,20 +15,20 @@
 typedef uint32_t sys_lwmutex_pseudo_id_t;
 
 typedef struct sys_lwmutex_t {
-    uint32_t    owner;            // thread ID, or 0xFFFFFFFF when free
-    uint32_t    waiter;           // number of waiting threads
-    uint32_t    attribute;        // protocol | recursive flag
-    uint32_t    recursive_count;
-    uint32_t    sleep_queue;      // ID from _sys_lwmutex_create
-    uint32_t    pad;
+    be<uint32_t> owner;
+    be<uint32_t> waiter;
+    be<uint32_t> attribute;
+    be<uint32_t> recursive_count;
+    be<uint32_t> sleep_queue;
+    be<uint32_t> pad;
 } sys_lwmutex_t;
 
 UNTESTED("Not yet hit during testing.")
 int _sys_lwmutex_create(
     PPUThread& thread,
-    ptr_t<sys_lwmutex_pseudo_id_t> lwmutex,
+    be<sys_lwmutex_pseudo_id_t>* lwmutex,
     uint32_t protocol,
-    ptr_t<sys_lwmutex_t> control,
+    sys_lwmutex_t* control,
     int has_name,
     uint64_t name);
 
@@ -56,21 +56,21 @@ int _sys_lwmutex_trylock(
 typedef uint32_t sys_mutex_t;
 
 typedef struct sys_mutex_attribute_t {
-    uint32_t            protocol;
-    int32_t             recursive;
-    int32_t             pshared;
-    int32_t             adaptive;
-    uint64_t            ipc_key;
-    uint32_t            flags;
-    uint32_t            pad;
-    char                name[8];
+    be<uint32_t>    protocol;
+    be<uint32_t>    recursive;
+    be<int32_t>     pshared;
+    be<int32_t>     adaptive;
+    be<uint64_t>    ipc_key;
+    be<uint32_t>    flags;
+    be<uint32_t>    pad;
+    be<uint64_t>    name;
 } sys_mutex_attribute_t;
 
 TODO("Validate results.")
 int sys_mutex_create(
     PPUThread& thread,
-    ptr_t<sys_mutex_t> mutex_id,
-    ptr_t<sys_mutex_attribute_t> attr);
+    be<sys_mutex_t>* mutex_id,
+    sys_mutex_attribute_t* attr);
 
 UNTESTED("Not yet hit during testing.")
 int sys_mutex_destroy(
