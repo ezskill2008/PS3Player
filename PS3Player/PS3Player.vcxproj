@@ -151,6 +151,7 @@
     <ClCompile Include="Emu\Emu.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
     <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_event.cpp" />
     <ClCompile Include="LV2\Kernel\sys_memory.cpp" />
     <ClCompile Include="LV2\Kernel\sys_mutex.cpp" />
     <ClCompile Include="LV2\Kernel\sys_process.cpp" />
@@ -176,6 +177,7 @@
     <ClInclude Include="DissAsm\AsmStrings.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="LV2\Kernel\sys_event.h" />
     <ClInclude Include="LV2\Kernel\sys_ss.h" />
     <ClInclude Include="LV2\Module\ElfLoader.h" />
     <ClInclude Include="Emu\Tls.h" />

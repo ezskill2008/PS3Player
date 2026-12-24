@@ -92,3 +92,9 @@ UNTESTED("Not yet hit during testing.")
 int sys_mutex_unlock(
     PPUThread& thread,
     sys_mutex_t mutex_id);
+
+bool attachConditionVariable(
+    sys_mutex_t mutex_id);
+
+void detachConditionVariable(
+    sys_mutex_t mutex_id);

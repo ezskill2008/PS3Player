@@ -93,6 +93,9 @@
     <ClCompile Include="LV2\Kernel\sys_ss.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Kernel\sys_event.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DissAsm\DissAsm.h">
@@ -180,6 +183,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Kernel\sys_ss.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_event.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

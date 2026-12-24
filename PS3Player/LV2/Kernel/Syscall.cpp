@@ -2,6 +2,7 @@
 
 #include <PS3Player/LV2/Kernel/sys_cond.h>
 #include <PS3Player/LV2/Kernel/sys_dbg.h>
+#include <PS3Player/LV2/Kernel/sys_event.h>
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
@@ -122,6 +123,12 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     arr[103] = &syscallBinding<sys_mutex_trylock>;
     arr[104] = &syscallBinding<sys_mutex_unlock>;
     arr[105] = &syscallBinding<sys_cond_create>;
+    arr[106] = &syscallBinding<sys_cond_destroy>;
+    arr[107] = &syscallBinding<sys_cond_wait>;
+    arr[108] = &syscallBinding<sys_cond_signal>;
+    arr[109] = &syscallBinding<sys_cond_signal_all>;
+    
+    arr[128] = &syscallBinding<sys_event_queue_create>;
     
     arr[141] = &syscallBinding<sys_timer_usleep>;
     arr[142] = &syscallBinding<sys_timer_sleep>;

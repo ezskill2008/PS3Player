@@ -479,3 +479,32 @@ sys_mutex_unlock(
 
 	return CELL_OK;
 }
+
+bool
+attachConditionVariable(
+	sys_mutex_t mutex_id) {
+	std::lock_guard tableLock{ mtxLock };
+
+	auto it{ mtxObjects.find(mutex_id) };
+	if (it == mtxObjects.end()) return false;
+
+	Mutex& mutex{ *it->second };
+	std::lock_guard lock{ mutex.lock };
+
+	if (mutex.destroyed) return false;
+
+	++mutex.condRefs;
+	return true;
+}
+
+void
+detachConditionVariable(
+	sys_mutex_t mutex_id) {
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return;
+
+	std::lock_guard lock{ mutex->lock };
+
+	if (mutex->condRefs)
+		--mutex->condRefs;
+}
