@@ -2528,10 +2528,10 @@ PPUCycle(
 
 #if 1
 	//PrintInstruction(ppu);
-	//static PPUInstructionLogger logger{};
-	//if (!logger.isOpen()) logger.open("codeDump.txt");
+	static PPUInstructionLogger logger{};
+	if (!logger.isOpen()) logger.open("codeDump.txt");
 
-	//logger.log(ppu.cia, ppu.inst.raw, ppu);
+	logger.log(ppu.cia, ppu.inst.raw, ppu);
 
 	//if (ppu.reg.pc == 0x005EB260) {
 	//	const uint32_t allocator =

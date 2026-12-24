@@ -6,10 +6,44 @@
 
 TODO("FILE: Very rough implementation!")
 
+typedef uint32_t sys_memory_t;
+
 struct sys_memory_info_t {
 	be<uint32_t>	total_user_memory;
 	be<uint32_t>	available_user_memory;
 };
+
+int sys_mmapper_allocate_address(
+	PPUThread& thread,
+	uint32_t size,
+	uint64_t flags,
+	uint32_t alignment,
+	be<uint32_t>* alloc_addr);
+
+int sys_mmapper_allocate_shared_memory(
+	PPUThread& thread,
+	uint64_t shmem_key, 
+	size_t size, 
+	size_t alignment, 
+	be<sys_memory_t>* mem_id);
+
+int sys_mmapper_map_shared_memory(
+	PPUThread& thread,
+	uint32_t addr,
+	uint32_t memId,
+	uint64_t flags);
+
+int sys_mmapper_unmap_shared_memory(
+	PPUThread& thread,
+	uint32_t addr,
+	be<sys_memory_t>* memId);
+
+int sys_mmapper_search_and_map(
+	PPUThread& thread,
+	uint32_t start_addr, 
+	sys_memory_t mem_id, 
+	uint64_t flags, 
+	be<uint32_t>* alloc_addr);
 
 int sys_memory_allocate(
 	PPUThread& thread,
@@ -19,7 +53,7 @@ int sys_memory_allocate(
 
 int sys_memory_free(
 	PPUThread& thread,
-	be<uint8_t>* start_addr);
+	void* start_addr);
 
 int sys_memory_get_user_memory_size(
 	PPUThread& thread,

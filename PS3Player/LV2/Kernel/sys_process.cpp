@@ -30,6 +30,20 @@ sys_process_exit2(
 }
 
 int
+sys_process_get_sdk_version(
+	PPUThread& thread,
+	sys_pid_t pid,
+	uint32_t* sdk_version) {
+	*sdk_version = thread.process->mProcParams.sdkVersion;
+
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_process_get_sdk_version(%u)\n", pid);
+#endif
+
+	return CELL_OK;
+}
+
+int
 _sys_process_get_paramsfo(
 	PPUThread& thread,
 	uint8_t* buffer) {

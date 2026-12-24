@@ -13,15 +13,15 @@ uint32_t															gNextId{ 1 };
 int
 sys_cond_create(
 	PPUThread& thread,
-	ptr_t<sys_cond_t> cond_id,
+	be<sys_cond_t>* cond_id,
 	sys_mutex_t mutex_id,
-	ptr_t<sys_cond_attribute_t> attr) {
-	if (!(cond_id.guestAddr && attr.guestAddr)) return CELL_EINVAL;
+	sys_cond_attribute_t* attr) {
+	if (!(cond_id && attr)) return CELL_EINVAL;
 	if (mutex_id == 0) return CELL_EINVAL;
 
 	GuestMem& mem{ *thread.guestMem };
-	if (!mem.IsCommitted(attr.guestAddr, attr.ptrSize)) return CELL_EACCES;
-	if (!mem.IsCommitted(cond_id.guestAddr, cond_id.ptrSize)) return CELL_EACCES;
+	if (!mem.IsCommitted(attr, sizeof(uint32_t))) return CELL_EACCES;
+	if (!mem.IsCommitted(cond_id, sizeof(sys_cond_attribute_t))) return CELL_EACCES;
 
 	auto cond{ std::make_shared<conditionVariable>() };
 	cond->mtxId = mutex_id;
@@ -31,7 +31,7 @@ sys_cond_create(
 	const uint32_t id{ gNextId };
 	gConds[gNextId] = cond;
 
-	mem.Write32(cond_id.guestAddr, id);
+	*cond_id = id;
 
 	return CELL_OK;
 }

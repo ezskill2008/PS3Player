@@ -1,5 +1,7 @@
 #include <PS3Player/LV2/Memory/GuestMem.h>
 
+#pragma comment(lib, "onecore.lib")
+
 using PageMap = GuestMem::PageMap;
 
 inline bool
@@ -15,6 +17,11 @@ setPage(PageMap& map,
 	const uint64_t mask{ 1ull << (page & 63) };
 	if (used) map[page >> 6] |= mask;
 	else      map[page >> 6] &= ~mask;
+}
+
+inline uint32_t
+pageCount(uint32_t size) {
+	return static_cast<uint32_t>((uint64_t{ size } + GuestMem::kPageSize - 1) / GuestMem::kPageSize);
 }
 
 // Offset of the first page in [first, first + count) whose bit != value.
@@ -33,26 +40,30 @@ findMismatch(const PageMap& map,
 
 bool
 GuestMem::Initialize() {
-	mBase = (uint8_t*)VirtualAlloc(
-		nullptr,
-		kSize,
-		MEM_RESERVE,
-		PAGE_NOACCESS);
+	mBase = static_cast<uint8_t*>(VirtualAlloc2(nullptr, nullptr, kSize,
+		MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
+	if (!mBase) return false;
 
-	memset(mPageBitMap.data(), 0x00, kWordCount * sizeof(uint64_t));
-	memset(mPageCommitMap.data(), 0x00, kWordCount * sizeof(uint64_t));
+	// Split into 64K placeholders. The last one is left over automatically.
+	for (uint32_t i{ 0 }; i < kPageCount - 1; ++i) {
+		if (!VirtualFree(host(i), kPageSize, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
+			return false;
+	}
 
-	mPageBitMap[0] = 0x1;
-
-	return mBase;
+	setAll(0, kPageCount, PageState::Free);
+	mPages[0] = PageState::Reserved;	// null page
+	return true;
 }
 
 void
 GuestMem::Release() {
-	if (mBase) {
-		VirtualFree(mBase, 0, MEM_RELEASE);
-		mBase = nullptr;
+	if (!mBase) return;
+
+	for (uint32_t i{ 0 }; i < kPageCount; ++i) {
+		if (mPages[i] == PageState::Shared) UnmapViewOfFile(host(i));
+		else VirtualFree(host(i), 0, MEM_RELEASE);
 	}
+	mBase = nullptr;
 }
 
 uint32_t
@@ -95,188 +106,208 @@ GuestMem::Free(
 }
 
 uint32_t
-GuestMem::ReservePages(
-	uint32_t size,
-	uint32_t alignment) {
-	if (!(size && alignment)) return 0;
-	if (alignment < kPageSize || alignment % kPageSize != 0) return 0;
-
-	const uint64_t numPages{ (uint64_t{ size } + kPageSize - 1) / kPageSize };
-	const uint64_t alignPages{ alignment / kPageSize };
-	if (numPages > kPageCount) return 0;
+GuestMem::ReservePages(uint32_t size, uint32_t alignment) {
+	if (!size || !alignment || alignment % kPageSize) return 0;
 
 	std::lock_guard lock{ mMutex };
 
-	// The base is address 0, so a start page is aligned iff start % alignPages == 0.
-	for (uint64_t start{ 0 }; start + numPages <= kPageCount; ) {
-		const uint64_t conflict{ findMismatch(mPageBitMap, start, numPages, false) };
+	const uint32_t count{ pageCount(size) };
+	const uint32_t first{ findFree(0, count, alignment / kPageSize) };
+	if (!first) return 0;
 
-		if (conflict == numPages) {
-			for (uint64_t i{ 0 }; i < numPages; ++i) setPage(mPageBitMap, start + i, true);
-			return static_cast<uint32_t>(start * kPageSize);
-		}
-
-		// Resume at the first aligned start past the page that blocked us.
-		const uint64_t next{ start + conflict + 1 };
-		start = (next + alignPages - 1) / alignPages * alignPages;
-	}
-
-	return 0;
+	setAll(first, count, PageState::Reserved);
+	return first * kPageSize;
 }
 
 bool
-GuestMem::ReservePagesAt(
-	uint32_t addr, 
-	uint32_t size) {
-	if (!(addr && size)) return false;
-
-	const uint64_t first{ addr / kPageSize };
-	const uint64_t count{ (uint64_t{ size } + kPageSize - 1) / kPageSize };
-	if (count > kPageCount) return false;
+GuestMem::ReservePagesAt(uint32_t addr, uint32_t size) {
+	if (!addr || addr % kPageSize || !size) return false;
 
 	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Free)) return false;
+
+	setAll(first, count, PageState::Reserved);
+	return true;
+}
+
+bool
+GuestMem::ReleasePages(uint32_t addr, uint32_t size) {
+	if (addr % kPageSize || !size) return false;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Reserved)) return false;
+
+	setAll(first, count, PageState::Free);
+	return true;
+}
+
+bool
+GuestMem::CommitPages(uint32_t addr, uint32_t size) {
+	if (addr % kPageSize || !size) return false;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Reserved)) return false;
 
 	for (uint32_t i{ 0 }; i < count; ++i) {
-		if (getPage(mPageBitMap, first + i)) return false;
-
-		setPage(mPageBitMap, first + i, true);
-	}
-
-	return true;
-}
-
-bool
-GuestMem::ReleasePages(
-	uint32_t addr, 
-	uint32_t size) {
-	if (addr % kPageSize || !size) return false;
-
-	const uint64_t first{ addr / kPageSize };
-	const uint64_t count{ (uint64_t{ size } + kPageSize - 1) / kPageSize };
-	if (first + count > kPageCount) return false;
-
-	std::lock_guard lock{ mMutex };
-	for (uint64_t i{ 0 }; i < count; ++i) setPage(mPageBitMap, static_cast<uint32_t>(first + i), false);
-
-	return true;
-}
-
-bool
-GuestMem::CommitPages(
-	uint32_t addr, 
-	uint32_t size) {
-	if (addr % kPageSize || !size) return false;
-
-	const uint64_t first{ addr / kPageSize };
-	const uint64_t count{ (uint64_t{ size } + kPageSize - 1) / kPageSize };
-	if (first + count > kPageCount) return false;
-
-	std::lock_guard lock{ mMutex };
-
-	for (uint64_t i{ 0 }; i < count; ++i) {
-		if (!getPage(mPageBitMap, static_cast<uint32_t>(first + i))) return false;//This should never happen!
-		if (getPage(mPageCommitMap, static_cast<uint32_t>(first + i))) return false;//This should never happen!
-	}
-
-	if (!VirtualAlloc(mBase + addr, 
-		static_cast<uint32_t>(count) * kPageSize, 
-		MEM_COMMIT, 
-		PAGE_READWRITE)) {
-		printf("Map: VirtualAlloc failed (error %lu)\n", GetLastError());
-		return false;
-	}
-
-	for (uint64_t i{ 0 }; i < count; ++i) setPage(mPageCommitMap, static_cast<uint32_t>(first + i), true);
-
-	return true;
-}
-
-bool
-GuestMem::DecommitPages(
-	uint32_t addr, 
-	uint32_t size) {
-	if (addr % kPageSize || !size) return false;
-
-	const uint64_t first{ addr / kPageSize };
-	const uint64_t count{ (uint64_t{ size } + kPageSize - 1) / kPageSize };
-	if (first + count > kPageCount) return false;
-
-	std::lock_guard lock{ mMutex };
-
-	for (uint64_t i{ 0 }; i < count; ++i) {
-		if (!getPage(mPageBitMap, static_cast<uint32_t>(first + i))) return false;//This should never happen!
-		if (!getPage(mPageCommitMap, static_cast<uint32_t>(first + i))) return false;//This should never happen!
-	}
-
-	if (!VirtualFree(mBase + addr, static_cast<size_t>(count) * kPageSize, MEM_DECOMMIT)) {
-		printf("Decommit: VirtualFree failed (error %lu)\n", GetLastError());
-		return false;
-	}
-
-	for (uint64_t i{ 0 }; i < count; ++i) setPage(mPageCommitMap, static_cast<uint32_t>(first + i), false);
-
-	return true;
-}
-
-bool
-GuestMem::MapRange(
-	uint32_t addr,
-	uint32_t size) {
-	if (!size) return true;
-
-	const uint64_t first{ addr / kPageSize };
-	const uint64_t last{ (uint64_t{ addr } + size - 1) / kPageSize };
-	if (last >= kPageCount) return false;
-
-	std::lock_guard lock{ mMutex };
-
-	// A page must be free, or already committed (shared with an earlier segment).
-	// Reserved-but-uncommitted means another owner holds it (page 0, sys_memory, ...).
-	for (uint64_t page{ first }; page <= last; ++page) {
-		if (getPage(mPageBitMap, page) && !getPage(mPageCommitMap, page)) return false;
-	}
-
-	// Commit each run of uncommitted pages with one VirtualAlloc call.
-	for (uint64_t page{ first }; page <= last; ) {
-		if (getPage(mPageCommitMap, page)) { ++page; continue; }
-
-		uint64_t runEnd{ page };
-		while (runEnd < last && !getPage(mPageCommitMap, runEnd + 1)) ++runEnd;
-		const uint64_t runCount{ runEnd - page + 1 };
-
-		if (!VirtualAlloc(mBase + page * kPageSize,
-			static_cast<size_t>(runCount) * kPageSize,
-			MEM_COMMIT,
-			PAGE_READWRITE)) {
-			printf("MapRange: VirtualAlloc failed (error %lu)\n", GetLastError());
+		if (!commitPage(first + i)) {
+			while (i--) {
+				restorePlaceholder(first + i);
+				mPages[first + i] = PageState::Reserved;
+			}
 			return false;
 		}
-
-		for (uint64_t i{ 0 }; i < runCount; ++i) {
-			setPage(mPageBitMap, page + i, true);
-			setPage(mPageCommitMap, page + i, true);
-		}
-
-		page = runEnd + 1;
+		mPages[first + i] = PageState::Private;
 	}
+	return true;
+}
+
+bool
+GuestMem::DecommitPages(uint32_t addr, uint32_t size) {
+	if (addr % kPageSize || !size) return false;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Private)) return false;
+
+	for (uint32_t i{ 0 }; i < count; ++i) {
+		mPages[first + i] = PageState::Reserved;
+		restorePlaceholder(first + i);
+	}
+	return true;
+}
+
+bool
+GuestMem::MapRange(uint32_t addr, uint32_t size) {
+	if (!size) return true;
+
+	const uint32_t first{ addr / kPageSize };
+	const uint64_t last{ (uint64_t{ addr } + size - 1) / kPageSize };
+	if (last >= kPageCount) return false;
+
+	std::lock_guard lock{ mMutex };
+
+	// Check everything first, so a failure changes nothing.
+	for (uint32_t p{ first }; p <= last; ++p)
+		if (mPages[p] != PageState::Free && mPages[p] != PageState::Private) return false;
+
+	for (uint32_t p{ first }; p <= last; ++p) {
+		if (mPages[p] == PageState::Private) continue;	// shared with an earlier segment
+		if (!commitPage(p)) return false;
+		mPages[p] = PageState::Private;
+	}
+	return true;
+}
+
+uint32_t
+GuestMem::ReserveArea(uint32_t size, uint32_t alignment) {
+	if (!size || !alignment || alignment % kPageSize) return 0;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t count{ pageCount(size) };
+	const uint32_t alignPages{ alignment / kPageSize };
+	const uint32_t from{ LcAlignUp<uint32_t>(0x30000000 / kPageSize, alignPages) };
+	const uint32_t first{ findFree(from, count, alignPages) };
+	if (!first) return 0;
+
+	setAll(first, count, PageState::Area);
+	return first * kPageSize;
+}
+
+bool
+GuestMem::ReserveAreaAt(uint32_t addr, uint32_t size) {
+	if (!addr || addr % kPageSize || !size)
+		return false;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+
+	if (!allAre(first, count, PageState::Free))
+		return false;
+
+	setAll(first, count, PageState::Area);
 
 	return true;
 }
 
 bool
-GuestMem::IsCommitted(
-	uint32_t addr,
-	uint32_t size) const {
+GuestMem::FreeArea(uint32_t addr, uint32_t size) {
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Area)) return false;	// still mapped
+
+	setAll(first, count, PageState::Free);
+	return true;
+}
+
+bool
+GuestMem::MapShared(uint32_t addr, HANDLE section, uint32_t size) {
+	if (addr % kPageSize || !size) return false;
+
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Area)) return false;
+
+	for (uint32_t i{ 0 }; i < count; ++i) {
+		if (!MapViewOfFile3(section, nullptr, host(first + i),
+			uint64_t{ i } * kPageSize, kPageSize,
+			MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0)) {
+			// roll back
+			while (i--) {
+				UnmapViewOfFile2(GetCurrentProcess(), host(first + i), MEM_PRESERVE_PLACEHOLDER);
+				mPages[first + i] = PageState::Area;
+			}
+			return false;
+		}
+		mPages[first + i] = PageState::Shared;
+	}
+	return true;
+}
+
+bool
+GuestMem::UnmapShared(uint32_t addr, uint32_t size) {
+	std::lock_guard lock{ mMutex };
+
+	const uint32_t first{ addr / kPageSize };
+	const uint32_t count{ pageCount(size) };
+	if (!allAre(first, count, PageState::Shared)) return false;
+
+	for (uint32_t i{ 0 }; i < count; ++i) {
+		mPages[first + i] = PageState::Area;
+		UnmapViewOfFile2(GetCurrentProcess(), host(first + i), MEM_PRESERVE_PLACEHOLDER);
+	}
+	return true;
+}
+
+bool
+GuestMem::IsCommitted(uint32_t addr, uint32_t size) const {
 	if (!size) return true;
 
-	const uint64_t first{ addr / kPageSize };
 	const uint64_t last{ (uint64_t{ addr } + size - 1) / kPageSize };
 	if (last >= kPageCount) return false;
 
-	const uint64_t count{ last - first + 1 };
-
-	std::lock_guard lock{ mMutex };
-	return findMismatch(mPageCommitMap, first, count, true) == count;
+	for (uint64_t p{ addr / kPageSize }; p <= last; ++p) {
+		const PageState s{ mPages[p] };
+		if (s != PageState::Private && s != PageState::Shared) return false;
+	}
+	return true;
 }
 
 bool
@@ -295,4 +326,37 @@ GuestMem::ReadString(uint32_t addr) const {
 	}
 
 	return out;
+}
+
+bool
+GuestMem::allAre(uint32_t first, uint32_t count, PageState s) const {
+	if (uint64_t{ first } + count > kPageCount) return false;
+
+	for (uint32_t i{ 0 }; i < count; ++i)
+		if (mPages[first + i] != s) return false;
+	return true;
+}
+
+void
+GuestMem::setAll(uint32_t first, uint32_t count, PageState s) {
+	for (uint32_t i{ 0 }; i < count; ++i) mPages[first + i] = s;
+}
+
+uint32_t
+GuestMem::findFree(uint32_t from, uint32_t count, uint32_t alignPages) const {
+	for (uint32_t start{ from }; uint64_t{ start } + count <= kPageCount; start += alignPages)
+		if (allAre(start, count, PageState::Free)) return start;
+	return 0;
+}
+
+bool
+GuestMem::commitPage(uint32_t page) {
+	return VirtualAlloc2(nullptr, host(page), kPageSize,
+		MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER,
+		PAGE_READWRITE, nullptr, 0) != nullptr;
+}
+
+void
+GuestMem::restorePlaceholder(uint32_t page) {
+	VirtualFree(host(page), kPageSize, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
 }

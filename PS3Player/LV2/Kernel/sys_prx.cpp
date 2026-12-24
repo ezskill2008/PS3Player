@@ -20,6 +20,41 @@ sys_prx_stub_462(
 	return CELL_OK;
 }
 
+int
+sys_prx_load_module_list(
+	PPUThread& thread,
+	int n,
+	const be<uint64_t>* path_list,
+	uint64_t flags,
+	sys_prx_load_module_list_option_t* pOpt,
+	be<sys_prx_id_t>* idlist) {
+	GuestMem& mem{ *thread.guestMem };
+	
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_prx_load_module_list(n:%d)\n", n);
+#endif
+
+	if (n < 0) return CELL_EINVAL;
+	if (n && !(path_list && idlist)) return CELL_EFAULT;
+
+	const uint32_t listAddr{ mem.ToGuest(path_list) };
+	const uint32_t idAddr{ mem.ToGuest(idlist) };
+
+	for (int i{ 0 }; i < n; ++i) {
+		if (!mem.IsCommitted(listAddr + i * 8, 8)) return CELL_EFAULT;
+		if (!mem.IsCommitted(idAddr + i * 4, 4)) return CELL_EFAULT;
+
+		const uint32_t strAddr{ static_cast<uint32_t>(uint64_t{ path_list[i] }) };
+		if (!strAddr || !mem.IsCommitted(strAddr, 1)) return CELL_EFAULT;
+
+		const std::string path{ mem.ReadString(strAddr) };
+
+		idlist[i] = sys_prx_load_module(thread, path.c_str(), static_cast<sys_prx_flags_t>(flags), nullptr);
+	}
+
+	return CELL_OK;
+}
+
 sys_prx_id_t
 sys_prx_load_module(
 	PPUThread& thread,

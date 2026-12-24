@@ -5,6 +5,14 @@
 #include <array>
 #include <mutex>
 
+enum class PageState : uint8_t {
+	Free,		// unused
+	Reserved,	// owned, no memory behind it
+	Private,	// normal memory
+	Area,		// mmapper address range, nothing mapped
+	Shared		// section view mapped here
+};
+
 class GuestMem {
 public:
 	constexpr static uint64_t	kSize{ 1ull << 32 };
@@ -58,6 +66,27 @@ public:
 		uint32_t size);
 
 	bool MapRange(
+		uint32_t addr, 
+		uint32_t size);
+
+	uint32_t ReserveArea(
+		uint32_t size, 
+		uint32_t alignment);
+
+	bool ReserveAreaAt(
+		uint32_t addr, 
+		uint32_t size);
+
+	bool FreeArea(
+		uint32_t addr, 
+		uint32_t size);
+	
+	bool MapShared(
+		uint32_t addr, 
+		HANDLE section, 
+		uint32_t size);
+	
+	bool UnmapShared(
 		uint32_t addr, 
 		uint32_t size);
 
@@ -123,8 +152,30 @@ private:
 		std::memcpy(mBase + addr, &v, sizeof(T));
 	}
 
-	uint8_t*			mBase{ nullptr };
-	PageMap				mPageBitMap{};
-	PageMap				mPageCommitMap{};
-	mutable std::mutex	mMutex{};	// mutable so IsCommitted() can be const
+	uint8_t* host(uint32_t page) const { return mBase + uint64_t{ page } * kPageSize; }
+	
+	bool allAre(
+		uint32_t first, 
+		uint32_t count, 
+		PageState s) const;
+	
+	void setAll(
+		uint32_t first, 
+		uint32_t count, 
+		PageState s);
+	
+	uint32_t findFree(
+		uint32_t from, 
+		uint32_t count, 
+		uint32_t alignPages) const;
+	
+	bool commitPage(
+		uint32_t page);
+	
+	void restorePlaceholder(
+		uint32_t page);
+
+	uint8_t*										mBase{ nullptr };
+	std::array<std::atomic<PageState>, kPageCount>	mPages{};
+	mutable std::mutex								mMutex{};	// mutable so IsCommitted() can be const
 };

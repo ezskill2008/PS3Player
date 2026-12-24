@@ -4,25 +4,34 @@
 typedef uint32_t sys_prx_id_t;
 typedef uint32_t sys_prx_flags_t;
 
+typedef struct sys_prx_load_module_list_option_t {
+
+} sys_prx_load_module_list_option_t;
+
 typedef struct sys_prx_load_module_option_t {
 	be<uint64_t>	size;//MUST be sizeof(sys_prx_load_module_option_t) = 8
 } sys_prx_load_module_option_t;
 
 typedef struct sys_prx_start_t {
-
 } sys_prx_start_t;
 
 typedef struct sys_prx_register_module_option_t {
-
 } sys_prx_register_module_option_t;
 
 typedef struct sys_prx_library_t {
-
 } sys_prx_library_t;
 
 int sys_prx_stub_462(
 	PPUThread& thread,
 	uint8_t* block);
+
+int sys_prx_load_module_list(
+	PPUThread& thread,
+	int n,
+	const be<uint64_t>* path_list,
+	uint64_t flags,
+	sys_prx_load_module_list_option_t* pOpt,
+	be<sys_prx_id_t>* idlist);
 
 //pOpt can be 0 (maybe even always?)
 STUB("Only prints")

@@ -6,6 +6,7 @@
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <PS3Player/LV2/Kernel/sys_prx.h>
+#include <PS3Player/LV2/Kernel/sys_ss.h>
 #include <PS3Player/LV2/Kernel/sys_timer.h>
 #include <PS3Player/LV2/Kernel/sys_tty.h>
 
@@ -106,6 +107,8 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     
     arr[22] = &syscallBinding<sys_process_exit2>;
     
+    arr[25] = &syscallBinding<sys_process_get_sdk_version>;
+    
     arr[30] = &syscallBinding<_sys_process_get_paramsfo>;
     
     arr[95] = &syscallBinding<_sys_lwmutex_create>;
@@ -125,6 +128,15 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     
     arr[147] = &syscallBinding<sys_time_get_timebase_frequency>;
 
+    arr[330] = &syscallBinding<sys_mmapper_allocate_address>;
+    
+    arr[332] = &syscallBinding<sys_mmapper_allocate_shared_memory>;
+    
+    arr[334] = &syscallBinding<sys_mmapper_map_shared_memory>;
+    arr[334] = &syscallBinding<sys_mmapper_unmap_shared_memory>;
+    
+    arr[337] = &syscallBinding<sys_mmapper_search_and_map>;
+    
     arr[348] = &syscallBinding<sys_memory_allocate>;
     arr[349] = &syscallBinding<sys_memory_free>;
     
@@ -134,12 +146,16 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     
     arr[462] = &syscallBinding<sys_prx_stub_462>;
     
+    arr[465] = &syscallBinding<sys_prx_load_module_list>;
+    
     arr[480] = &syscallBinding<sys_prx_load_module>;
     arr[481] = &syscallBinding<sys_prx_start_module>;
     
     arr[484] = &syscallBinding<sys_prx_register_module>;
     
     arr[486] = &syscallBinding<sys_prx_register_library>;
+    
+    arr[871] = &syscallBinding<sys_ss_access_control_engine>;
     
     arr[988] = &syscallBinding<sys_dbg_ppu_exception_handler>;
 

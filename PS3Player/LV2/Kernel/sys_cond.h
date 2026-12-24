@@ -11,9 +11,9 @@ UNTESTED("Have been hit but not sure if correct")
 
 int sys_cond_create(
 	PPUThread& thread,
-	ptr_t<sys_cond_t> cond_id,
+	be<sys_cond_t>* cond_id,
 	sys_mutex_t mutex_id,
-	ptr_t<sys_cond_attribute_t> attr);
+	sys_cond_attribute_t* attr);
 
 int sys_cond_destroy(
 	PPUThread& thread,
