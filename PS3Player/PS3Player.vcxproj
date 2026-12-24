@@ -158,6 +158,7 @@
     <ClCompile Include="Emu\Module\Elf.cpp" />
     <ClCompile Include="Emu\PPU\PPU.cpp" />
     <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
+    <ClCompile Include="Emu\PPU\PPUVmx.cpp" />
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
     <ClCompile Include="LV2\Kernel\sys_ss.cpp" />
@@ -190,6 +191,8 @@
     <ClInclude Include="LV2\Module\StubAllocator.h" />
     <ClInclude Include="Emu\PPU\PPU.h" />
     <ClInclude Include="Emu\PPU\PPUFetch.h" />
+    <ClInclude Include="Emu\PPU\PPUVmx.inl" />
+    <ClInclude Include="Emu\PPU\PPUVmx.h" />
     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
     <ClInclude Include="Emu\Process.h" />
     <ClInclude Include="LV2\Kernel\sys_prx.h" />

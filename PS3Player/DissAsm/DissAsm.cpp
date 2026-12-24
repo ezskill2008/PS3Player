@@ -178,6 +178,7 @@ mnemonicFull(InstMnemonic m, const InstField& f) {
 
 	if (hasOe(m) && ((f.raw >> 10) & 1)) s += 'o';	// OE = instruction bit 21
 	if (hasRc(m) && f.rc.Get())          s += '.';
+	if (m >= InstMnemonic::Vcmpequb && m <= InstMnemonic::Vcmpbfp && f.vrc.Get()) s += '.';
 	return s;
 }
 
@@ -572,7 +573,7 @@ getInstructionString(
 	if (!DecodeInstruction(inst, data) || data.mnemonic == InstMnemonic::None) {
 		const uint32_t opcd{ inst.opcd.Get() };
 
-		if (opcd == 0x13 || opcd == 0x1F || opcd == 0x3B || opcd == 0x3F)
+		if (opcd == 0x04 || opcd == 0x13 || opcd == 0x1F || opcd == 0x3B || opcd == 0x3F)
 			out = std::format("UNKNOWN OPCD: 0x{:02X} XO: {} (0x{:08X})", opcd, inst.xo10.Get(), inst.raw);
 		else
 			out = std::format("UNKNOWN OPCD: 0x{:02X} (0x{:08X})", opcd, inst.raw);
@@ -607,7 +608,7 @@ getInstructionString(
 
 		const std::string text{ formatOperand(op, inst) };
 
-		if (isRegOperand(op) && text == prev)
+		if (data.mnemonic < InstMnemonic::Vaddubm && isRegOperand(op) && text == prev)
 			continue;   // duplicate register, print it once
 
 		out += first ? " " : ", ";
@@ -801,11 +802,12 @@ PPUDump(const PPUThread& ppu) {
 
 	// ---- VMX ---------------------------------------------------------------------------------
 	// Words are printed in memory order: w0 w1 w2 w3
+	printf("\nVSCR     %08X\n", r.vscr);
 	printf("\nVR\n");
 	for (uint32_t i{ 0 }; i < 32; ++i) {
 		uint32_t w[4]{};
-		std::memcpy(w, &r.vmx[i], sizeof(w));
-		printf("v%-2u %08X %08X %08X %08X\n", i, w[0], w[1], w[2], w[3]);
+		std::memcpy(w, r.vmx[i].b, sizeof(w));
+		printf("v%-2u %08X %08X %08X %08X\n", i, w[3], w[2], w[1], w[0]);
 	}
 
 	printf("==== end dump ====\n");

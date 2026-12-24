@@ -1,5 +1,6 @@
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/PPU/PPUFetch.h>
+#include <PS3Player/Emu/PPU/PPUVmx.h>
 #include <PS3Player/LV2/Kernel/Syscall.h>
 #include <PS3Player/Emu/Process.h>
 #include <PS3Player/DissAsm/DissAsm.h>
@@ -2292,7 +2293,7 @@ mftb(PPUThread& ppu) {
 }
 }
 
-constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]{
+constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Vaddubm)]{
 	nullptr,	//0
 	fixedp::tdi,	//1
 	fixedp::twi,	//2
@@ -2512,7 +2513,8 @@ constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Count)]
 	nullptr,	//216
 };
 
-static_assert(static_cast<size_t>(InstMnemonic::Count) == _countof(insts));
+// VMX handlers live in PPUVmx.cpp
+static_assert(static_cast<size_t>(InstMnemonic::Vaddubm) == _countof(insts));
 
 bool
 PPUCycle(
@@ -2567,7 +2569,10 @@ PPUCycle(
 
 	PPUFetchOperands(ppu);
 
-	const instructionOp op{ insts[static_cast<uint32_t>(ppu.instData.mnemonic)] };
+	const InstMnemonic mnemonic{ ppu.instData.mnemonic };
+	const instructionOp op{ mnemonic >= InstMnemonic::Vaddubm
+		? GetVmxOp(mnemonic)
+		: insts[static_cast<uint32_t>(mnemonic)] };
 	if (!op) {
 		printf("Above instruction is not implemented!");
 		PPUDump(ppu);

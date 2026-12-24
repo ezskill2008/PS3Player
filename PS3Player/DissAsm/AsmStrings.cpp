@@ -266,6 +266,11 @@ constexpr static const char* gMnemonicStrs[]{
 	"frsqrtes",
 
 	"HLE_CALL",
+
+	// ---- VMX ----
+#define VMX_OP(id, str, ...) str,
+#include <PS3Player/Emu/PPU/PPUVmx.inl>
+#undef VMX_OP
 };
 
 constexpr static const char* gSysCallStrs[]{

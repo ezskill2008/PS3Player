@@ -12,15 +12,22 @@ struct PPUTraceEntry {
 	uint32_t	raw{ 0 };
 };
 
+// A VMX register, stored as one little-endian 128-bit value: b[15] is guest byte 0.
+// Lanes then have host endianness, so arithmetic works on them directly.
+struct alignas(16) Vr {
+	uint8_t b[16]{};
+};
+
 struct PPURegisters {
 	uint64_t	gpr[32]{};
 	uint64_t	fpr[32]{};
-	__m128		vmx[32]{};
+	Vr			vmx[32]{};
 	uint32_t	cr{ 0 };
 	uint64_t	lr{ 0 };
 	uint64_t	ctr{ 0 };
 	uint64_t	xer{ 0 };
 	uint32_t	vrsave{ 0 };
+	uint32_t	vscr{ 0x00010000 };	// NJ set, SAT clear
 	uint32_t	pc{ 0 };
 	uint64_t	timeBase{};
 

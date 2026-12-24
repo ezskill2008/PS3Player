@@ -21,6 +21,31 @@ constexpr std::array<InstData, N> buildOpTable(const xoDefinition(&defs)[M]) {
 	return table;
 }
 
+// ---- VMX tables, generated from PPUVmx.inl --------------------------------------------
+enum class VmxForm { VX, VC, VA, X };
+
+template<size_t N>
+constexpr std::array<InstData, N> addVmx(std::array<InstData, N> table, VmxForm form) {
+	using enum InstOperand;
+#define VMX_OP(id, str, f, xo, ...) \
+	if (form == VmxForm::f) table[(xo) % N] = InstData{ InstMnemonic::id, { __VA_ARGS__ } };
+#include <PS3Player/Emu/PPU/PPUVmx.inl>
+#undef VMX_OP
+	return table;
+}
+
+constexpr auto gVmxVX{ addVmx(std::array<InstData, 2048>{}, VmxForm::VX) };
+constexpr auto gVmxVC{ addVmx(std::array<InstData, 1024>{}, VmxForm::VC) };
+constexpr auto gVmxVA{ addVmx(std::array<InstData, 64>{}, VmxForm::VA) };
+
+const InstData& selectOpCode4(const InstField& field) {
+	const uint32_t low{ field.vaXo };
+
+	if (low & 0x20) return gVmxVA[low];			// VA-form: 32..47
+	if (low == 6) return gVmxVC[field.vcXo];		// only the compares end in 6
+	return gVmxVX[field.vxo];
+}
+
 constexpr static xoDefinition gOpCode13Defs[]{
 	{ 0,   { InstMnemonic::Mcrf,   { InstOperand::CRFD, InstOperand::CRFS } } },					//mcrf BF,BFA
 	{ 16,  { InstMnemonic::Bclr,   { InstOperand::BO, InstOperand::BI, InstOperand::BH } } },		//bclr BO,BI,BH (LK=0/1)
@@ -183,7 +208,7 @@ constexpr static xoDefinition gOpCode1FDefs[]{
 	{ 854, { InstMnemonic::Eieio,  {} } },																		//eieio
 };
 
-constexpr auto gOpCode1F{ buildOpTable<1024>(gOpCode1FDefs) };
+constexpr auto gOpCode1F{ addVmx(buildOpTable<1024>(gOpCode1FDefs), VmxForm::X) };
 
 const InstData& selectOpCode1F(const InstField& field) {
 	return gOpCode1F[field.xo10];
@@ -281,7 +306,7 @@ constexpr static primaryEntry gPrimary[64]{
 	{ { InstMnemonic::HLE_CALL } },																							//0x01  1
 	{ { InstMnemonic::Tdi,    { InstOperand::TO, InstOperand::RA, InstOperand::SIMM } } },									//0x02  2	tdi TO,RA,SI
 	{ { InstMnemonic::Twi,    { InstOperand::TO, InstOperand::RA, InstOperand::SIMM } } },									//0x03  3	twi TO,RA,SI
-	{ { InstMnemonic::None } },																								//0x04  4	(VMX, not in Book I)
+	{ { InstMnemonic::None }, selectOpCode4 },																	//0x04  4	(VMX)
 	{ { InstMnemonic::None } },																								//0x05  5
 	{ { InstMnemonic::None } },																								//0x06  6
 	{ { InstMnemonic::Mulli,  { InstOperand::RD, InstOperand::RA, InstOperand::SIMM } } },									//0x07  7	mulli RT,RA,SI

@@ -409,6 +409,12 @@ enum class InstMnemonic {
 	Frsqrtes,
 
 	HLE_CALL,
+
+	// ---- VMX (must stay after HLE_CALL, see PPUCycle) ----
+#define VMX_OP(id, ...) id,
+#include <PS3Player/Emu/PPU/PPUVmx.inl>
+#undef VMX_OP
+
 	Count,
 };
 

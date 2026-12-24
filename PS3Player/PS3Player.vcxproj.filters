@@ -30,6 +30,9 @@
     <ClCompile Include="Emu\PPU\PPUFetch.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Emu\PPU\PPUVmx.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Emu\Process.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -102,6 +105,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\PPU\PPUFetch.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\PPU\PPUVmx.inl">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\PPU\PPUVmx.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Emu.h">
