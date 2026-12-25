@@ -2166,7 +2166,7 @@ srad(PPUThread& ppu) {
 	}
 	else {
 		carry = negative;
-		result = negative ? 0xFFFFFFFFu : 0;
+		result = negative ? ~0ull : 0;
 	}
 
 	xer::setCA(ppu, carry);
@@ -2534,25 +2534,6 @@ PPUCycle(
 	if (!logger.isOpen()) logger.open("codeDump.txt");
 
 	logger.log(ppu.cia, ppu.inst.raw, ppu);
-
-	//if (ppu.reg.pc == 0x005EB260) {
-	//	const uint32_t allocator =
-	//		static_cast<uint32_t>(ppu.reg.gpr[3]);
-
-	//	for (uint32_t offset = 0; offset < 64; offset += 4) {
-	//		printf("+%03X: %08X\n",
-	//			offset,
-	//			ppu.guestMem->Read32(allocator + offset));
-	//	}
-
-	//	printf("Synchronization area:\n");
-
-	//	for (uint32_t offset = 448; offset < 464; offset += 4) {
-	//		printf("+%03X: %08X\n",
-	//			offset,
-	//			ppu.guestMem->Read32(allocator + offset));
-	//	}
-	//}
 #endif
 
 	ppu.reg.pc = ppu.cia + 4;

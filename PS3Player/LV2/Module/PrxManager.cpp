@@ -1556,7 +1556,8 @@ PRXManager::applyRelocations(
 				break;
 			}
 
-			case 57: // R_PPC64_ADDR16_LO_DS
+			case 57: {
+				// R_PPC64_ADDR16_LO_DS
 				if (remaining < 2 ||
 					!mMemory.IsCommitted(patchAddress, 2))
 					return PrxStatus::RelocationFailed;
@@ -1564,10 +1565,10 @@ PRXManager::applyRelocations(
 				if (value & 3)
 					return PrxStatus::RelocationFailed;
 
-				mMemory.Write16(
-					patchAddress,
-					static_cast<uint16_t>(value) & 0xFFFC);
-				break;
+				const uint16_t old{ mMemory.Read16(patchAddress) };
+				mMemory.Write16(patchAddress,
+					static_cast<uint16_t>((old & 3) | (value & 0xFFFC)));
+			} break;
 			case 47: // R_PPC64_TOC16
 			case 48: // R_PPC64_TOC16_LO
 			case 49: // R_PPC64_TOC16_HI
@@ -1663,6 +1664,9 @@ PRXManager::resolveImport(
 	const ExportFunction* function{ nullptr };
 
 	for (const auto* lookup : { &mHleLookup, &mExportLookup }) {
+		if (lookup == &mExportLookup && mHleLookup.contains(library.name))
+			continue;
+		
 		const auto named{ lookup->find(library.name) };
 
 		if (named == lookup->end())

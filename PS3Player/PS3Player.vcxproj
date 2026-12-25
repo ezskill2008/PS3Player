@@ -148,7 +148,9 @@
     <ClCompile Include="Core\Main.cpp" />
     <ClCompile Include="DissAsm\AsmStrings.cpp" />
     <ClCompile Include="DissAsm\DissAsm.cpp" />
+    <ClCompile Include="DissAsm\PrxDump.cpp" />
     <ClCompile Include="Emu\Emu.cpp" />
+    <ClCompile Include="Emu\Module\Nid.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
     <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
     <ClCompile Include="LV2\Kernel\sys_event.cpp" />
@@ -176,7 +178,9 @@
   <ItemGroup>
     <ClInclude Include="DissAsm\AsmStrings.h" />
     <ClInclude Include="DissAsm\DissAsm.h" />
+    <ClInclude Include="DissAsm\PrxDump.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="Emu\Module\Nid.h" />
     <ClInclude Include="LV2\Kernel\sys_event.h" />
     <ClInclude Include="LV2\Kernel\sys_ss.h" />
     <ClInclude Include="LV2\Module\ElfLoader.h" />

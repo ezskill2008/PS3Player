@@ -44,6 +44,7 @@ public:
 	LoadedELF		mEboot{};
 	LoadedELF		mLibLv2{};
 	uint32_t		mProcId{ 3 };//Random test value for now
+	uint32_t		mEntryOpd{};
 
 private:
 	bool loadElfProgram(const char* guestPath,

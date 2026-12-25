@@ -148,6 +148,29 @@ sys_cond_wait(
     if (!cond_id)
         return CELL_EINVAL;
 
+    {
+        uint32_t sp{ static_cast<uint32_t>(thread.reg.gpr[1]) };
+        printf("cond_wait CIA %08X LR %08llX\n", thread.cia, thread.reg.lr);
+
+        for (int i{ 0 }; i < 8; ++i) {
+            sp = static_cast<uint32_t>(thread.guestMem->Read64(sp));   // back chain
+            if (!sp || !thread.guestMem->IsCommitted(sp, 24)) break;
+            printf("  caller %08llX\n", thread.guestMem->Read64(sp + 16));
+        }
+
+        if (thread.cia == 0x00E98A90) {
+            GuestMem& mem{ *thread.guestMem };
+            const uint32_t h{ static_cast<uint32_t>(thread.reg.gpr[29]) };
+
+            printf("index %llu, base %08X, H %08X\n",
+                thread.reg.gpr[28], mem.Read32(0x00E9F898), h);
+            printf("H[4]=%08X H[16]=%08X H[20]=%08X H[30]=%02X\n",
+                mem.Read32(h + 4), mem.Read32(h + 16),
+                mem.Read32(h + 20), mem.Read8(h + 30));
+            fflush(nullptr);
+        }
+    }
+
     auto cond{ getCondition(cond_id) };
     if (!cond)
         return CELL_ESRCH;

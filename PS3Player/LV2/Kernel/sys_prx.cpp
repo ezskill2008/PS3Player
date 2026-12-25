@@ -85,7 +85,35 @@ sys_prx_start_module(
 	sys_prx_id_t id,
 	sys_prx_flags_t flags,
 	sys_prx_start_t* pOpt) {
-	return prxStatusToCellErr(thread.process->mPrx.StartModule(thread, id));
+	ModuleInfo* module{ thread.process->mPrx.GetModule(id) };
+	if (!module) return CELL_ESRCH;
+	if (!pOpt) return CELL_EINVAL;
+
+	const uint64_t cmd{ uint64_t{ pOpt->cmd } & 0xF };
+
+	if (cmd == 1) {	// guest asks what to call
+#if LV2_ENABLE_ARG_LOGGING
+		printf("start_module: %s %08X-%08X\n", module->name.c_str(),
+			module->elf.base, module->elf.base + module->elf.imageSize);
+		fflush(nullptr);
+#endif
+		const bool run{ module->state != ModuleState::Started && module->start.guestAddr
+			&& module->name != "cellSysutil_Library" };
+
+		pOpt->entry = run ? uint64_t{ module->start.guestAddr } : ~0ull;
+		pOpt->entry2 = ~0ull;
+
+		return CELL_OK;
+	}
+
+	if (cmd == 2) {	// guest reports module_start's result
+		const uint64_t res{ pOpt->res };
+		if (res == 0) module->state = ModuleState::Started;
+		else if (res == 1) module->state = ModuleState::Stopped;	// NO_RESIDENT
+		return CELL_OK;
+	}
+
+	return CELL_EINVAL;
 }
 
 int

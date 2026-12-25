@@ -35,11 +35,12 @@ sys_event_queue_create(
     queue->protocol = attr->protocol;
     queue->type = attr->type;
     queue->key = event_queue_key;
-    queue->events.resize(size);
 
     std::lock_guard lock{ gLock };
     queue->id = gNextQueueId++;
     gQueues[queue->id] = queue;
+
+    *equeue_id = queue->id;
 
     return CELL_OK;
 }

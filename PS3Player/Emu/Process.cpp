@@ -4,6 +4,12 @@
 #include <PS3Player/DissAsm/DissAsm.h>
 #include <filesystem>
 
+static bool
+cellSysutilCheckCallback(PPUThread& ppu) {
+	ppu.reg.gpr[3] = CELL_OK;
+	return true;
+}
+
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
 	mPrx.Reset();	// writes guest memory, so before Release()
@@ -18,7 +24,13 @@ Process::Init() {
 	mPPU.process = this;
 	mPPU.guestMem = &mMemory;
 
-	return mPrx.Init();
+	if (!mPrx.Init()) return false;
+
+	const HLELibrary sysutil{ "cellSysutil", 0, 0,{
+		{ 0x189A74DA, cellSysutilCheckCallback },
+	} };
+
+	return mPrx.RegisterHLELibrary(sysutil) == PrxStatus::Success;
 }
 
 bool
@@ -62,10 +74,10 @@ Process::LoadExecutable(
 	const uint32_t strAddr{ kArgBase + 0x20 };
 	memcpy(mMemory.Base() + strAddr, path, sizeof(path));
 
-	mMemory.Write32(kArgBase + 0x00, strAddr);		// argv[0]
-	mMemory.Write32(kArgBase + 0x04, 0);			// argv terminator
-	mMemory.Write32(kArgBase + 0x08, 0);			// envp terminator
-	mMemory.Write32(kArgBase + 0x0C, 0);			// aux vector terminator
+	mMemory.Write64(kArgBase + 0x00, strAddr);	// argv[0]
+	mMemory.Write64(kArgBase + 0x08, 0);		// argv terminator
+	mMemory.Write64(kArgBase + 0x10, 0);		// envp terminator
+	mEntryOpd = exe.entry;
 
 	mPPU.threadPriority = mProcParams.primaryPrio;
 	mPPU.reg.pc = opd.entryPc;
@@ -73,7 +85,7 @@ Process::LoadExecutable(
 	mPPU.reg.gpr[2] = opd.toc;
 	mPPU.reg.gpr[3] = 1;						// argc
 	mPPU.reg.gpr[4] = kArgBase;					// argv
-	mPPU.reg.gpr[5] = kArgBase + 0x08;			// envp
+	mPPU.reg.gpr[5] = kArgBase + 0x10;			// envp
 	mPPU.guestMem = &mMemory;
 
 	//DumpToFile(mPPU, prg, "prgDump.txt");
@@ -146,7 +158,22 @@ bool
 Process::StartModules() {
 	if (mPrx.BindMissingImports() != PrxStatus::Success) return false;
 
-	return mPrx.StartAll(mPPU) == PrxStatus::Success;
+	const auto id{ mPrx.FindModule("liblv2") };
+	if (!id) return false;
+
+	ModuleInfo* lv2{ mPrx.GetModule(*id) };
+
+	Elf64_Opd opd{};
+	if (!ReadOpd(mMemory, lv2->start.guestAddr, opd)) return false;
+
+	// r1, r3 (argc), r4 (argv) and r5 (envp) are already set by LoadExecutable
+	mPPU.reg.pc = opd.entryPc;
+	mPPU.reg.gpr[2] = opd.toc;
+	mPPU.reg.gpr[11] = mEntryOpd;
+	mPPU.reg.gpr[12] = mProcParams.mallocPageSize ? mProcParams.mallocPageSize : 0x100000;
+
+	lv2->state = ModuleState::Started;
+	return true;
 }
 
 bool

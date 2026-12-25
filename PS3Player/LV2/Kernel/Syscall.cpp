@@ -140,7 +140,7 @@ constexpr std::array<systemCallFunc, 1024> getFunctionTable() {
     arr[332] = &syscallBinding<sys_mmapper_allocate_shared_memory>;
     
     arr[334] = &syscallBinding<sys_mmapper_map_shared_memory>;
-    arr[334] = &syscallBinding<sys_mmapper_unmap_shared_memory>;
+    arr[335] = &syscallBinding<sys_mmapper_unmap_shared_memory>;
     
     arr[337] = &syscallBinding<sys_mmapper_search_and_map>;
     
@@ -184,6 +184,10 @@ Syscall(PPUThread& ppu) {
     }
 
     scFunc(ppu);
+
+    const uint32_t ret{ static_cast<uint32_t>(ppu.reg.gpr[3]) };
+    if ((ret & 0xFFFF0000) == 0x80010000)
+        printf("syscall %llu failed: %08X (CIA %08X)\n", scNum, ret, ppu.cia);
 
     return true;
 }

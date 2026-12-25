@@ -13,6 +13,11 @@ typedef struct sys_prx_load_module_option_t {
 } sys_prx_load_module_option_t;
 
 typedef struct sys_prx_start_t {
+	be<uint64_t>	size;
+	be<uint64_t>	cmd;
+	be<uint64_t>	entry;
+	be<uint64_t>	res;
+	be<uint64_t>	entry2;
 } sys_prx_start_t;
 
 typedef struct sys_prx_register_module_option_t {

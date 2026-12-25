@@ -1,4 +1,5 @@
 #include <PS3Player/DissAsm/DissAsm.h>
+#include <PS3Player/DissAsm/PrxDump.h>
 
 #include <PS3Player/Emu/Process.h>
 #include <PS3Player/Emu/PPU/PPU.h>
@@ -34,13 +35,27 @@ PrintIsoTree(IsoDisk disk, const std::string& dir) {
 		}, &ctx);
 }
 
-int main() {
+int main(int argc, char* argv[]) {
 #if _DEBUG
 	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
 	EmuConfig cfg{};
 	cfg.keyFilePath = "D:\\keys.txt";
 	cfg.fwDirectory = "D:\\CEX";
+
+	//PS3Player.exe --nids D:\CEX\dev_flash\sys\external\liblv2.prx
+
+	// PS3Player.exe --nids <file.prx> [names.txt]
+	if (argc >= 3 && std::string{ argv[1] } == "--nids") {
+		return DumpPrxNids(argv[2], cfg.keyFilePath.c_str()) ? 0 : 1;
+	}
+	
+	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libsysutil.prx", cfg.keyFilePath.c_str());
+	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libsysmodule.prx", cfg.keyFilePath.c_str());
+	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libfs.prx", cfg.keyFilePath.c_str());
+	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libgem.prx", cfg.keyFilePath.c_str());
+
+	//return 0;
 
 	Emulator emu{};
 	if (!emu.Init(cfg)) {

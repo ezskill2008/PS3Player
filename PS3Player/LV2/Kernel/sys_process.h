@@ -14,7 +14,7 @@ void sys_process_exit2(
 int sys_process_get_sdk_version(
 	PPUThread& thread,
 	sys_pid_t pid, 
-	uint32_t* sdk_version);
+	be<uint32_t>* sdk_version);
 
 //sizeof(buffer) = 0x40
 int _sys_process_get_paramsfo(

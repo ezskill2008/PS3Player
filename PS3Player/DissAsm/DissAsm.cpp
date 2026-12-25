@@ -845,4 +845,5 @@ PPUInstructionLogger::log(
 	getInstructionString(inst, str, cia, ppu);
 
 	fprintf(mFile, "%08X %s\n", cia, str);
+	fflush(mFile);
 }

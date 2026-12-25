@@ -269,41 +269,24 @@ sys_mmapper_search_and_map(
         & ~(kAlignment - 1)
     };
 
-    while (candidate + size <= kAddressLimit) {
+    auto area{ gMemAllocations.upper_bound(start_addr) };
+    if (area == gMemAllocations.begin())
+        return CELL_EINVAL;
+    --area;
 
-        const uint32_t addr{
-            static_cast<uint32_t>(candidate)
-        };
+    const uint64_t end{ uint64_t{ area->first } + area->second.size };
 
-        // GuestMem is the authoritative address-space allocator.
-        if (!thread.guestMem->ReserveAreaAt(addr, shm.size)) {
-            candidate += kAlignment;
+    for (uint64_t at{ (uint64_t{ start_addr } + kAlignment - 1) & ~(kAlignment - 1) };
+        at + size <= end; at += kAlignment) {
+        const uint32_t addr{ static_cast<uint32_t>(at) };
+
+        // fails unless the whole range is unmapped Area pages
+        if (!thread.guestMem->MapShared(addr, shm.section, shm.size))
             continue;
-        }
 
-        if (!thread.guestMem->MapShared(
-            addr, shm.section, shm.size)) {
-
-            thread.guestMem->FreeArea(addr, shm.size);
-
-            candidate += kAlignment;
-            continue;
-        }
-
-        gMemAllocations.emplace(
-            addr,
-            allocation{ addr, shm.size }
-        );
-
-        gMmMappings.emplace(
-            addr,
-            Mapping{ mem_id, shm.size }
-        );
-
+        gMmMappings.emplace(addr, Mapping{ mem_id, shm.size });
         ++shm.mapCount;
-
         *alloc_addr = addr;
-
         return CELL_OK;
     }
 

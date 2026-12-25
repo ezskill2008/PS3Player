@@ -15,6 +15,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="DissAsm\PrxDump.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Core\Main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -96,8 +99,14 @@
     <ClCompile Include="LV2\Kernel\sys_event.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Emu\Module\Nid.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="DissAsm\PrxDump.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="DissAsm\DissAsm.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -186,6 +195,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LV2\Kernel\sys_event.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\Module\Nid.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

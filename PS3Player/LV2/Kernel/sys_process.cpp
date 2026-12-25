@@ -33,7 +33,7 @@ int
 sys_process_get_sdk_version(
 	PPUThread& thread,
 	sys_pid_t pid,
-	uint32_t* sdk_version) {
+	be<uint32_t>* sdk_version) {
 	*sdk_version = thread.process->mProcParams.sdkVersion;
 
 #if LV2_ENABLE_ARG_LOGGING
