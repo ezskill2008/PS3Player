@@ -796,6 +796,7 @@ PPUDump(const PPUThread& ppu) {
 		printf("r%-2u %016" PRIX64 "   r%-2u %016" PRIX64 "\n", i, r.gpr[i], i + 1, r.gpr[i + 1]);
 
 	// ---- FPR ---------------------------------------------------------------------------------
+	printf("\nFPSCR    %08X\n", r.fpscr);
 	printf("\nFPR\n");
 	for (uint32_t i{ 0 }; i < 32; ++i)
 		printf("f%-2u %016" PRIX64 "   %g\n", i, r.fpr[i], r.GetFprDouble(static_cast<int>(i)));

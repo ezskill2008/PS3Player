@@ -265,6 +265,11 @@ constexpr static const char* gMnemonicStrs[]{
 	"fre",
 	"frsqrtes",
 
+	// ---- Cell / ISA 2.02 additions ----
+	"ldbrx",
+	"stdbrx",
+	"popcntb",
+
 	"HLE_CALL",
 
 	// ---- VMX ----

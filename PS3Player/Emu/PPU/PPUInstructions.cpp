@@ -81,7 +81,9 @@ constexpr static InstData gOpCode1E[]{
 };
 
 const InstData& selectOpCode1E(const InstField& field) {
-	return gOpCode1E[field.xoMds];
+	static constexpr InstData invalid{};
+	const uint32_t xo{ field.xoMds };
+	return xo < std::size(gOpCode1E) ? gOpCode1E[xo] : invalid;
 }
 
 constexpr static xoDefinition gOpCode1FDefs[]{
@@ -206,6 +208,9 @@ constexpr static xoDefinition gOpCode1FDefs[]{
 	{ 438, { InstMnemonic::Ecowx,  { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//ecowx RS,RA,RB
 	{ 371, { InstMnemonic::Mftb,   { InstOperand::RD, InstOperand::TBR } } },										//mftb RT,TBR
 	{ 854, { InstMnemonic::Eieio,  {} } },																		//eieio
+	{ 532, { InstMnemonic::Ldbrx,  { InstOperand::RD, InstOperand::RA0, InstOperand::RB } } },					//ldbrx
+	{ 660, { InstMnemonic::Stdbrx, { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//stdbrx
+	{ 122, { InstMnemonic::Popcntb,{ InstOperand::RA, InstOperand::RS } } },									//popcntb
 };
 
 constexpr auto gOpCode1F{ addVmx(buildOpTable<1024>(gOpCode1FDefs), VmxForm::X) };
@@ -221,7 +226,9 @@ constexpr static InstData gOpCode3A[] {
 };
 
 const InstData& selectOpCode3A(const InstField& field) {
-	return gOpCode3A[field.xoDs];
+	static constexpr InstData invalid{};
+	const uint32_t xo{ field.xoDs };
+	return xo < std::size(gOpCode3A) ? gOpCode3A[xo] : invalid;
 }
 
 constexpr static xoDefinition gOpCode3BDefs[]{
@@ -250,7 +257,9 @@ constexpr static InstData gOpCode3E []{
 };
 
 const InstData& selectOpCode3E(const InstField& field) {
-	return gOpCode3E[field.xoDs];
+	static constexpr InstData invalid{};
+	const uint32_t xo{ field.xoDs };
+	return xo < std::size(gOpCode3E) ? gOpCode3E[xo] : invalid;
 }
 
 constexpr static xoDefinition gOpCode3FADefs[]{

@@ -1,0 +1,1359 @@
+diff --git a/PS3Player/DissAsm/AsmStrings.cpp b/PS3Player/DissAsm/AsmStrings.cpp
+index 942c567..dfeefef 100644
+--- a/PS3Player/DissAsm/AsmStrings.cpp
++++ b/PS3Player/DissAsm/AsmStrings.cpp
+@@ -265,6 +265,11 @@ constexpr static const char* gMnemonicStrs[]{
+ 	"fre",
+ 	"frsqrtes",
+ 
++	// ---- Cell / ISA 2.02 additions ----
++	"ldbrx",
++	"stdbrx",
++	"popcntb",
++
+ 	"HLE_CALL",
+ 
+ 	// ---- VMX ----
+diff --git a/PS3Player/DissAsm/DissAsm.cpp b/PS3Player/DissAsm/DissAsm.cpp
+index e6977d2..df60537 100644
+--- a/PS3Player/DissAsm/DissAsm.cpp
++++ b/PS3Player/DissAsm/DissAsm.cpp
+@@ -796,6 +796,7 @@ PPUDump(const PPUThread& ppu) {
+ 		printf("r%-2u %016" PRIX64 "   r%-2u %016" PRIX64 "\n", i, r.gpr[i], i + 1, r.gpr[i + 1]);
+ 
+ 	// ---- FPR ---------------------------------------------------------------------------------
++	printf("\nFPSCR    %08X\n", r.fpscr);
+ 	printf("\nFPR\n");
+ 	for (uint32_t i{ 0 }; i < 32; ++i)
+ 		printf("f%-2u %016" PRIX64 "   %g\n", i, r.fpr[i], r.GetFprDouble(static_cast<int>(i)));
+diff --git a/PS3Player/Emu/PPU/PPU.cpp b/PS3Player/Emu/PPU/PPU.cpp
+index 9ec5ea4..3af6e49 100644
+--- a/PS3Player/Emu/PPU/PPU.cpp
++++ b/PS3Player/Emu/PPU/PPU.cpp
+@@ -1,13 +1,16 @@
+ #include <PS3Player/Emu/PPU/PPU.h>
+ #include <PS3Player/Emu/PPU/PPUFetch.h>
++#include <PS3Player/Emu/PPU/PPUFpu.h>
+ #include <PS3Player/Emu/PPU/PPUVmx.h>
+ #include <PS3Player/LV2/Kernel/Syscall.h>
+ #include <PS3Player/Emu/Process.h>
+ #include <PS3Player/DissAsm/DissAsm.h>
+ 
++#include <array>
+ #include <tuple>
+ #include <utility>
+ #include <cstddef>
++#include <cstring>
+ #include <intrin.h>
+ 
+ namespace detail {
+@@ -471,6 +474,11 @@ crxor(PPUThread& ppu) {
+ 	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a ^ b);
+ }
+ 
++void
++mcrf(PPUThread& ppu) {
++	cr::setCRField(ppu, ppu.inst.crfd.Get(), cr::getCRField(ppu, ppu.inst.crfs.Get()));
++}
++
+ void
+ crmove(PPUThread& ppu) {
+ 	DEFINE_OPS(bt, ba, bb);
+@@ -1210,6 +1218,88 @@ stmw(PPUThread& ppu) {
+ 	}
+ }
+ 
++#pragma endregion
++#pragma region string, byte reversed doubleword, cache block
++// Moves 'count' bytes between memory and the low words of successive registers,
++// most significant byte first, wrapping from r31 to r0.
++inline void
++moveString(PPUThread& ppu, uint32_t ea, uint32_t count, bool store) {
++	if (!count) return;
++	if (!ppu.guestMem->IsCommitted(ea, count)) {
++		ppu.memAccess = 1;
++		return;
++	}
++
++	uint32_t r{ ppu.inst.rd.Get() };
++	for (uint32_t i{ 0 }; i < count; ++i) {
++		const uint32_t shift{ 24 - (i & 3) * 8 };
++
++		if (store) {
++			ppu.guestMem->Write8(ea + i, static_cast<uint8_t>(ppu.reg.gpr[r] >> shift));
++		}
++		else {
++			if (!(i & 3)) ppu.reg.gpr[r] = 0;
++			ppu.reg.gpr[r] |= static_cast<uint64_t>(ppu.guestMem->Read8(ea + i)) << shift;
++		}
++
++		if ((i & 3) == 3) r = (r + 1) & 31;
++	}
++}
++
++// (RA|0), and (RA|0) + RB
++inline uint32_t
++baseEa(const PPUThread& ppu) {
++	const uint32_t ra{ ppu.inst.ra.Get() };
++	return static_cast<uint32_t>(ra == 0 ? 0 : ppu.reg.gpr[ra]);
++}
++
++inline uint32_t
++indexedEa(const PPUThread& ppu) {
++	return baseEa(ppu) + static_cast<uint32_t>(ppu.reg.gpr[ppu.inst.rb.Get()]);
++}
++
++inline uint32_t
++nbCount(const PPUThread& ppu) {
++	const uint32_t nb{ ppu.inst.nb.Get() };
++	return nb ? nb : 32;
++}
++
++void lswi(PPUThread& ppu) { moveString(ppu, baseEa(ppu), nbCount(ppu), false); }
++void stswi(PPUThread& ppu) { moveString(ppu, baseEa(ppu), nbCount(ppu), true); }
++void lswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), false); }
++void stswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), true); }
++
++void
++ldbrx(PPUThread& ppu) {
++	const uint32_t ea{ indexedEa(ppu) };
++	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
++		ppu.memAccess = 1;
++		return;
++	}
++	ppu.reg.gpr[ppu.inst.rd.Get()] = _byteswap_uint64(ppu.guestMem->Read64(ea));
++}
++
++void
++stdbrx(PPUThread& ppu) {
++	const uint32_t ea{ indexedEa(ppu) };
++	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
++		ppu.memAccess = 1;
++		return;
++	}
++	ppu.guestMem->Write64(ea, _byteswap_uint64(ppu.reg.gpr[ppu.inst.rs.Get()]));
++}
++
++// The Cell PPU's cache block is 128 bytes.
++void
++dcbz(PPUThread& ppu) {
++	const uint32_t ea{ indexedEa(ppu) & ~127u };
++	if (!ppu.guestMem->IsCommitted(ea, 128)) {
++		ppu.memAccess = 1;
++		return;
++	}
++	std::memset(ppu.guestMem->Base() + ea, 0, 128);
++}
++
+ #pragma endregion
+ #pragma region fixed point arithmetic
+ void
+@@ -2263,6 +2353,13 @@ mfcr(PPUThread& ppu) {
+ 	ppu.reg.gpr[rd] = static_cast<uint64_t>(ppu.reg.cr);
+ }
+ 
++void
++mcrxr(PPUThread& ppu) {
++	const uint32_t bits{ static_cast<uint32_t>(ppu.reg.xer >> 28) & 0xF };	// SO OV CA 0
++	cr::setCRField(ppu, ppu.inst.crfd.Get(), static_cast<uint8_t>(bits));
++	ppu.reg.xer &= ~0xF0000000ull;
++}
++
+ #pragma endregion
+ }
+ 
+@@ -2276,9 +2373,26 @@ void//TODO: Not correct?
+ isync(PPUThread& ppu) {
+ 	std::atomic_thread_fence(std::memory_order_seq_cst);
+ }
++
++void
++eieio(PPUThread&) {
++	std::atomic_thread_fence(std::memory_order_seq_cst);
++}
++
++// dcbf, dcbst, dcbt, dcbtst, icbi: nothing to do without an emulated cache.
++// A recompiler must invalidate translated blocks on icbi.
++void
++cacheHint(PPUThread&) {}
+ }
+ 
+ namespace misc {
++// eciwx / ecowx: external control is not available to PS3 programs.
++void
++externalControl(PPUThread& ppu) {
++	printf("eciwx/ecowx at CIA 0x%08X\n", ppu.cia);
++	ppu.exitReq = 1;
++}
++
+ void
+ mftb(PPUThread& ppu) {
+ 	DEFINE_OPS(rt, tbr);
+@@ -2293,228 +2407,181 @@ mftb(PPUThread& ppu) {
+ }
+ }
+ 
+-constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Vaddubm)]{
+-	nullptr,	//0
+-	fixedp::tdi,	//1
+-	fixedp::twi,	//2
+-	fixedp::mulli,	//3
+-	fixedp::subfic,	//4
+-	fixedp::cmpli,	//5
+-	fixedp::cmpi,	//6
+-	fixedp::addic,	//7
+-	fixedp::addicd,	//8
+-	fixedp::addi,	//9
+-	fixedp::addis,	//10
+-	branch::bc,		//11
+-	branch::sc,		//12
+-	branch::b,		//13
+-	fixedp::rlwimi,	//14
+-	fixedp::rlwinm,	//15
+-	fixedp::rlwnm,	//16
+-	fixedp::ori,	//17
+-	fixedp::oris,	//18
+-	fixedp::xori,	//19
+-	fixedp::xoris,	//20
+-	fixedp::andi,	//21
+-	fixedp::andis,	//22
+-	fixedp::lwz,	//23
+-	fixedp::lwzu,	//24
+-	fixedp::lbz,	//25
+-	fixedp::lbzu,	//26
+-	fixedp::stw,	//27
+-	fixedp::stwu,	//28
+-	fixedp::stb,	//29
+-	fixedp::stbu,	//30
+-	fixedp::lhz,	//31
+-	fixedp::lhzu,	//32
+-	fixedp::lha,	//33
+-	fixedp::lhau,	//34
+-	fixedp::sth,	//35
+-	fixedp::sthu,	//36
+-	fixedp::lmw,	//37
+-	fixedp::stmw,	//38
+-	nullptr,	//39
+-	nullptr,	//40
+-	nullptr,	//41
+-	nullptr,	//42
+-	nullptr,	//43
+-	nullptr,	//44
+-	nullptr,	//45
+-	nullptr,	//46
+-	fixedp::ld,		//47
+-	fixedp::ldu,	//48
+-	fixedp::lwa,	//49
+-	fixedp::std,	//50
+-	fixedp::stdu,	//51
+-	nullptr,	//52
+-	branch::bclr,	//53
+-	branch::crnor,	//54
+-	branch::crandc,	//55
+-	branch::crxor,	//56
+-	branch::crnand,	//57
+-	branch::crand,	//58
+-	branch::creqv,	//59
+-	branch::crorc,	//60
+-	branch::cror,	//61
+-	branch::bcctr,	//62
+-	fixedp::rldicl,	//63
+-	fixedp::rldicr,	//64
+-	fixedp::rldic,	//65
+-	fixedp::rldimi,	//66
+-	fixedp::rldcl,	//67
+-	fixedp::rldcr,	//68
+-	fixedp::cmp,	//69
+-	fixedp::cmpl,	//70
+-	fixedp::tw,	//71
+-	fixedp::td,	//72
+-	fixedp::lbzx,	//73
+-	fixedp::lbzux,	//74
+-	fixedp::lhzx,	//75
+-	fixedp::lhzux,	//76
+-	fixedp::lhax,	//77
+-	fixedp::lhaux,	//78
+-	fixedp::lwzx,	//79
+-	fixedp::lwzux,	//80
+-	fixedp::lwax,	//81
+-	fixedp::lwaux,	//82
+-	fixedp::ldx,	//83
+-	fixedp::ldux,	//84
+-	fixedp::stbx,	//85
+-	fixedp::stbux,	//86
+-	fixedp::sthx,	//87
+-	fixedp::sthux,	//88
+-	fixedp::stwx,	//89
+-	fixedp::stwux,	//90
+-	fixedp::stdx,	//91
+-	fixedp::stdux,	//92
+-	fixedp::lhbrx,	//93
+-	fixedp::lwbrx,	//94
+-	fixedp::sthbrx,	//95
+-	fixedp::stwbrx,	//96
+-	nullptr,	//97
+-	nullptr,	//98
+-	nullptr,	//99
+-	nullptr,	//100
+-	fixedp::add,	//101
+-	fixedp::addc,	//102
+-	fixedp::adde,	//103
+-	fixedp::addme,	//104
+-	fixedp::addze,	//105
+-	fixedp::subf,	//106
+-	fixedp::subfc,	//107
+-	fixedp::subfe,	//108
+-	fixedp::subfme,	//109
+-	fixedp::subfze,	//110
+-	fixedp::neg,	//111
+-	fixedp::mullw,	//112
+-	fixedp::mulld,	//113
+-	fixedp::mulhw,	//114
+-	fixedp::mulhwu,	//115
+-	fixedp::mulhd,	//116
+-	fixedp::mulhdu,	//117
+-	fixedp::divw,	//118
+-	fixedp::divwu,	//119
+-	fixedp::divd,	//120
+-	fixedp::divdu,	//121
+-	fixedp::andx,	//122
+-	fixedp::andc,	//123
+-	fixedp::orx,	//124
+-	fixedp::orc,	//125
+-	fixedp::xorx,	//126
+-	fixedp::nand,	//127
+-	fixedp::nor,	//128
+-	fixedp::eqv,	//129
+-	fixedp::extsb,	//130
+-	fixedp::extsh,	//131
+-	fixedp::extsw,	//132
+-	fixedp::cntlzw,	//133
+-	fixedp::cntlzd,	//134
+-	fixedp::slw,	//135
+-	fixedp::srw,	//136
+-	fixedp::sraw,	//137
+-	fixedp::srawi,	//138
+-	fixedp::sld,	//139
+-	fixedp::srd,	//140
+-	fixedp::srad,	//141
+-	fixedp::sradi,	//142
+-	fixedp::mfspr,	//143
+-	fixedp::mtspr,	//144
+-	fixedp::mfcr,	//145
+-	fixedp::mtcrf,	//146
+-	nullptr,	//147
+-	nullptr,	//148
+-	nullptr,	//149
+-	nullptr,	//150
+-	nullptr,	//151
+-	nullptr,	//152
+-	nullptr,	//153
+-	nullptr,	//154
+-	nullptr,	//155
+-	nullptr,	//156
+-	nullptr,	//157
+-	nullptr,	//158
+-	nullptr,	//159
+-	nullptr,	//160
+-	nullptr,	//161
+-	nullptr,	//162
+-	nullptr,	//163
+-	nullptr,	//164
+-	nullptr,	//165
+-	nullptr,	//166
+-	nullptr,	//167
+-	nullptr,	//168
+-	nullptr,	//169
+-	nullptr,	//170
+-	nullptr,	//171
+-	nullptr,	//172
+-	nullptr,	//173
+-	nullptr,	//174
+-	nullptr,	//175
+-	nullptr,	//176
+-	nullptr,	//177
+-	nullptr,	//178
+-	nullptr,	//179
+-	nullptr,	//180
+-	nullptr,	//181
+-	nullptr,	//182
+-	nullptr,	//183
+-	nullptr,	//184
+-	nullptr,	//185
+-	nullptr,	//186
+-	nullptr,	//187
+-	nullptr,	//188
+-	nullptr,	//189
+-	nullptr,	//190
+-	nullptr,	//191
+-	nullptr,	//192
+-	nullptr,	//193
+-	nullptr,	//194
+-	nullptr,	//195
+-	nullptr,	//196
+-	nullptr,	//197
+-	memory::sync,	//198
+-	memory::isync,	//199
+-	atomic::lwarx,	//200
+-	atomic::ldarx,	//201
+-	atomic::stwcx,	//202
+-	atomic::stdcx,	//203
+-	nullptr,	//204
+-	nullptr,	//205
+-	nullptr,	//206
+-	nullptr,	//207
+-	nullptr,	//208
+-	nullptr,	//209
+-	nullptr,	//210
+-	nullptr,	//211
+-	misc::mftb,		//212
+-	nullptr,	//213
+-	nullptr,	//214
+-	nullptr,	//215
+-	nullptr,	//216
+-};
+-
+-// VMX handlers live in PPUVmx.cpp
+-static_assert(static_cast<size_t>(InstMnemonic::Vaddubm) == _countof(insts));
++using InstTable = std::array<instructionOp, static_cast<size_t>(InstMnemonic::Vaddubm)>;
++
++// Integer, branch and system handlers. Floating point lives in PPUFpu.cpp (nullptr here),
++// VMX in PPUVmx.cpp.
++constexpr InstTable
++makeInstTable() {
++	InstTable t{};
++	const auto set{ [&t](InstMnemonic m, instructionOp op) { t[static_cast<size_t>(m)] = op; } };
++	using enum InstMnemonic;
++
++	set(Tdi, fixedp::tdi);
++	set(Twi, fixedp::twi);
++	set(Mulli, fixedp::mulli);
++	set(Subfic, fixedp::subfic);
++	set(Cmpli, fixedp::cmpli);
++	set(Cmpi, fixedp::cmpi);
++	set(Addic, fixedp::addic);
++	set(Addicd, fixedp::addicd);
++	set(Addi, fixedp::addi);
++	set(Addis, fixedp::addis);
++	set(Bc, branch::bc);
++	set(Sc, branch::sc);
++	set(B, branch::b);
++	set(Rlwimi, fixedp::rlwimi);
++	set(Rlwinm, fixedp::rlwinm);
++	set(Rlwnm, fixedp::rlwnm);
++	set(Ori, fixedp::ori);
++	set(Oris, fixedp::oris);
++	set(Xori, fixedp::xori);
++	set(Xoris, fixedp::xoris);
++	set(Andi, fixedp::andi);
++	set(Andis, fixedp::andis);
++	set(Lwz, fixedp::lwz);
++	set(Lwzu, fixedp::lwzu);
++	set(Lbz, fixedp::lbz);
++	set(Lbzu, fixedp::lbzu);
++	set(Stw, fixedp::stw);
++	set(Stwu, fixedp::stwu);
++	set(Stb, fixedp::stb);
++	set(Stbu, fixedp::stbu);
++	set(Lhz, fixedp::lhz);
++	set(Lhzu, fixedp::lhzu);
++	set(Lha, fixedp::lha);
++	set(Lhau, fixedp::lhau);
++	set(Sth, fixedp::sth);
++	set(Sthu, fixedp::sthu);
++	set(Lmw, fixedp::lmw);
++	set(Stmw, fixedp::stmw);
++	set(Ld, fixedp::ld);
++	set(Ldu, fixedp::ldu);
++	set(Lwa, fixedp::lwa);
++	set(Std, fixedp::std);
++	set(Stdu, fixedp::stdu);
++	set(Mcrf, branch::mcrf);
++	set(Bclr, branch::bclr);
++	set(Crnor, branch::crnor);
++	set(Crandc, branch::crandc);
++	set(Crxor, branch::crxor);
++	set(Crnand, branch::crnand);
++	set(Crand, branch::crand);
++	set(Creqv, branch::creqv);
++	set(Crorc, branch::crorc);
++	set(Cror, branch::cror);
++	set(Bcctr, branch::bcctr);
++	set(Rldicl, fixedp::rldicl);
++	set(Rldicr, fixedp::rldicr);
++	set(Rldic, fixedp::rldic);
++	set(Rldimi, fixedp::rldimi);
++	set(Rldcl, fixedp::rldcl);
++	set(Rldcr, fixedp::rldcr);
++	set(Cmp, fixedp::cmp);
++	set(Cmpl, fixedp::cmpl);
++	set(Tw, fixedp::tw);
++	set(Td, fixedp::td);
++	set(Lbzx, fixedp::lbzx);
++	set(Lbzux, fixedp::lbzux);
++	set(Lhzx, fixedp::lhzx);
++	set(Lhzux, fixedp::lhzux);
++	set(Lhax, fixedp::lhax);
++	set(Lhaux, fixedp::lhaux);
++	set(Lwzx, fixedp::lwzx);
++	set(Lwzux, fixedp::lwzux);
++	set(Lwax, fixedp::lwax);
++	set(Lwaux, fixedp::lwaux);
++	set(Ldx, fixedp::ldx);
++	set(Ldux, fixedp::ldux);
++	set(Stbx, fixedp::stbx);
++	set(Stbux, fixedp::stbux);
++	set(Sthx, fixedp::sthx);
++	set(Sthux, fixedp::sthux);
++	set(Stwx, fixedp::stwx);
++	set(Stwux, fixedp::stwux);
++	set(Stdx, fixedp::stdx);
++	set(Stdux, fixedp::stdux);
++	set(Lhbrx, fixedp::lhbrx);
++	set(Lwbrx, fixedp::lwbrx);
++	set(Sthbrx, fixedp::sthbrx);
++	set(Stwbrx, fixedp::stwbrx);
++	set(Lswi, fixedp::lswi);
++	set(Lswx, fixedp::lswx);
++	set(Stswi, fixedp::stswi);
++	set(Stswx, fixedp::stswx);
++	set(Add, fixedp::add);
++	set(Addc, fixedp::addc);
++	set(Adde, fixedp::adde);
++	set(Addme, fixedp::addme);
++	set(Addze, fixedp::addze);
++	set(Subf, fixedp::subf);
++	set(Subfc, fixedp::subfc);
++	set(Subfe, fixedp::subfe);
++	set(Subfme, fixedp::subfme);
++	set(Subfze, fixedp::subfze);
++	set(Neg, fixedp::neg);
++	set(Mullw, fixedp::mullw);
++	set(Mulld, fixedp::mulld);
++	set(Mulhw, fixedp::mulhw);
++	set(Mulhwu, fixedp::mulhwu);
++	set(Mulhd, fixedp::mulhd);
++	set(Mulhdu, fixedp::mulhdu);
++	set(Divw, fixedp::divw);
++	set(Divwu, fixedp::divwu);
++	set(Divd, fixedp::divd);
++	set(Divdu, fixedp::divdu);
++	set(And, fixedp::andx);
++	set(Andc, fixedp::andc);
++	set(Or, fixedp::orx);
++	set(Orc, fixedp::orc);
++	set(Xor, fixedp::xorx);
++	set(Nand, fixedp::nand);
++	set(Nor, fixedp::nor);
++	set(Eqv, fixedp::eqv);
++	set(Extsb, fixedp::extsb);
++	set(Extsh, fixedp::extsh);
++	set(Extsw, fixedp::extsw);
++	set(Cntlzw, fixedp::cntlzw);
++	set(Cntlzd, fixedp::cntlzd);
++	set(Slw, fixedp::slw);
++	set(Srw, fixedp::srw);
++	set(Sraw, fixedp::sraw);
++	set(Srawi, fixedp::srawi);
++	set(Sld, fixedp::sld);
++	set(Srd, fixedp::srd);
++	set(Srad, fixedp::srad);
++	set(Sradi, fixedp::sradi);
++	set(Mfspr, fixedp::mfspr);
++	set(Mtspr, fixedp::mtspr);
++	set(Mfcr, fixedp::mfcr);
++	set(Mtcrf, fixedp::mtcrf);
++	set(Mfocrf, fixedp::mfcr);
++	set(Mtocrf, fixedp::mtcrf);
++	set(Mcrxr, fixedp::mcrxr);
++	set(Sync, memory::sync);
++	set(Isync, memory::isync);
++	set(Lwarx, atomic::lwarx);
++	set(Ldarx, atomic::ldarx);
++	set(Stwcx, atomic::stwcx);
++	set(Stdcx, atomic::stdcx);
++	set(Dcbf, memory::cacheHint);
++	set(Dcbst, memory::cacheHint);
++	set(Dcbt, memory::cacheHint);
++	set(Dcbtst, memory::cacheHint);
++	set(Dcbz, fixedp::dcbz);
++	set(Icbi, memory::cacheHint);
++	set(Eciwx, misc::externalControl);
++	set(Ecowx, misc::externalControl);
++	set(Mftb, misc::mftb);
++	set(Eieio, memory::eieio);
++	set(Ldbrx, fixedp::ldbrx);
++	set(Stdbrx, fixedp::stdbrx);
++	set(Popcntb, fixedp::popcntb);
++
++	return t;
++}
++
++constexpr static InstTable insts{ makeInstTable() };
+ 
+ bool
+ PPUCycle(
+@@ -2551,9 +2618,10 @@ PPUCycle(
+ 	PPUFetchOperands(ppu);
+ 
+ 	const InstMnemonic mnemonic{ ppu.instData.mnemonic };
+-	const instructionOp op{ mnemonic >= InstMnemonic::Vaddubm
++	instructionOp op{ mnemonic >= InstMnemonic::Vaddubm
+ 		? GetVmxOp(mnemonic)
+ 		: insts[static_cast<uint32_t>(mnemonic)] };
++	if (!op) op = GetFpuOp(mnemonic);
+ 	if (!op) {
+ 		printf("Above instruction is not implemented!");
+ 		PPUDump(ppu);
+diff --git a/PS3Player/Emu/PPU/PPU.h b/PS3Player/Emu/PPU/PPU.h
+index 1832bb8..d03d7c6 100644
+--- a/PS3Player/Emu/PPU/PPU.h
++++ b/PS3Player/Emu/PPU/PPU.h
+@@ -21,6 +21,7 @@ struct alignas(16) Vr {
+ struct PPURegisters {
+ 	uint64_t	gpr[32]{};
+ 	uint64_t	fpr[32]{};
++	uint32_t	fpscr{ 0 };
+ 	Vr			vmx[32]{};
+ 	uint32_t	cr{ 0 };
+ 	uint64_t	lr{ 0 };
+diff --git a/PS3Player/Emu/PPU/PPUFpu.cpp b/PS3Player/Emu/PPU/PPUFpu.cpp
+new file mode 100644
+index 0000000..be7b277
+--- /dev/null
++++ b/PS3Player/Emu/PPU/PPUFpu.cpp
+@@ -0,0 +1,615 @@
++#include <PS3Player/Emu/PPU/PPUFpu.h>
++
++#include <immintrin.h>
++
++#include <bit>
++#include <cmath>
++#include <limits>
++
++#ifdef _MSC_VER
++#pragma fenv_access(on)		// the handlers change rounding mode and read exception flags
++#endif
++
++// Arithmetic runs on the host SSE unit with the guest rounding mode loaded into MXCSR,
++// and the host exception flags are folded back into the FPSCR.
++// fmadd and friends use FMA3.
++//
++// Not emulated: program interrupts for enabled exceptions, and the exponent adjustment
++// for enabled overflow/underflow. The estimates (fres, frsqrte, ...) are exact results.
++
++namespace fpu {
++namespace {
++// ---- FPSCR (bit 0 is the most significant) ------------------------------------------
++constexpr uint32_t Bit(uint32_t n) { return 1u << (31 - n); }
++
++constexpr uint32_t FX{ Bit(0) }, FEX{ Bit(1) }, VX{ Bit(2) }, OX{ Bit(3) };
++constexpr uint32_t UX{ Bit(4) }, ZX{ Bit(5) }, XX{ Bit(6) }, VXSNAN{ Bit(7) };
++constexpr uint32_t VXISI{ Bit(8) }, VXIDI{ Bit(9) }, VXZDZ{ Bit(10) }, VXIMZ{ Bit(11) };
++constexpr uint32_t VXVC{ Bit(12) }, FR{ Bit(13) }, FI{ Bit(14) };
++constexpr uint32_t VXSOFT{ Bit(21) }, VXSQRT{ Bit(22) }, VXCVI{ Bit(23) };
++constexpr uint32_t VE{ Bit(24) }, OE{ Bit(25) }, UE{ Bit(26) }, ZE{ Bit(27) }, XE{ Bit(28) };
++
++constexpr uint32_t kAllVx{ VXSNAN | VXISI | VXIDI | VXZDZ | VXIMZ | VXVC | VXSOFT | VXSQRT | VXCVI };
++constexpr uint32_t kSticky{ OX | UX | ZX | XX | kAllVx };
++constexpr uint32_t kFprfShift{ 12 };
++constexpr uint32_t kFprfMask{ 0x1Fu << kFprfShift };
++constexpr uint32_t kFpccMask{ 0x0Fu << kFprfShift };
++
++constexpr uint64_t kSignBit{ 0x8000000000000000ull };
++constexpr uint64_t kQuietBit{ 0x0008000000000000ull };
++constexpr uint64_t kDefaultNan{ 0x7FF8000000000000ull };
++
++// VX and FEX are summaries of other bits.
++void
++updateSummary(uint32_t& fpscr) {
++	fpscr &= ~(VX | FEX);
++	if (fpscr & kAllVx) fpscr |= VX;
++
++	if (((fpscr & VX) && (fpscr & VE)) || ((fpscr & OX) && (fpscr & OE)) ||
++		((fpscr & UX) && (fpscr & UE)) || ((fpscr & ZX) && (fpscr & ZE)) ||
++		((fpscr & XX) && (fpscr & XE))) fpscr |= FEX;
++}
++
++void
++raise(PPUThread& ppu, uint32_t bits) {
++	if (bits & kSticky & ~ppu.reg.fpscr) ppu.reg.fpscr |= FX;
++	ppu.reg.fpscr |= bits;
++	updateSummary(ppu.reg.fpscr);
++}
++
++// Record forms copy FX, FEX, VX, OX into CR1.
++void
++updateCr1(PPUThread& ppu) {
++	if (ppu.inst.rc)
++		ppu.reg.cr = (ppu.reg.cr & ~0x0F000000u) | ((ppu.reg.fpscr >> 28) << 24);
++}
++
++// ---- host floating point environment ------------------------------------------------
++constexpr uint32_t kMxcsrMasked{ 0x1F80 };	// all exceptions masked, no FTZ/DAZ
++constexpr uint32_t kHostInvalid{ 0x01 }, kHostZeroDiv{ 0x04 }, kHostOverflow{ 0x08 };
++constexpr uint32_t kHostUnderflow{ 0x10 }, kHostInexact{ 0x20 };
++constexpr uint32_t kRoundZero{ 1 };			// FPSCR[RN] value
++
++class HostEnv {
++public:
++	HostEnv() : mSaved{ _mm_getcsr() } {}
++	~HostEnv() { _mm_setcsr(mSaved); }
++
++	// rn: 0 nearest, 1 toward zero, 2 toward +inf, 3 toward -inf. Clears the flags.
++	void Set(uint32_t rn) {
++		constexpr uint32_t rc[4]{ 0x0000, 0x6000, 0x4000, 0x2000 };
++		_mm_setcsr(kMxcsrMasked | rc[rn & 3]);
++	}
++	uint32_t Flags() const { return _mm_getcsr() & 0x3F; }
++
++private:
++	uint32_t mSaved{ 0 };
++};
++
++double asDouble(uint64_t v) { return std::bit_cast<double>(v); }
++uint64_t asBits(double v) { return std::bit_cast<uint64_t>(v); }
++
++bool isNan(uint64_t v) { return (v & ~kSignBit) > 0x7FF0000000000000ull; }
++bool isSNan(uint64_t v) { return isNan(v) && !(v & kQuietBit); }
++bool isInf(uint64_t v) { return (v & ~kSignBit) == 0x7FF0000000000000ull; }
++bool isZero(uint64_t v) { return (v & ~kSignBit) == 0; }
++
++// FPRF result class. 'single' decides where the denormal range starts.
++uint32_t
++classify(uint64_t v, bool single) {
++	const bool neg{ (v & kSignBit) != 0 };
++	if (isNan(v)) return 0x11;
++	if (isInf(v)) return neg ? 0x09 : 0x05;
++	if (isZero(v)) return neg ? 0x12 : 0x02;
++
++	const double minNormal{ single ? 0x1p-126 : 0x1p-1022 };
++	if (std::fabs(asDouble(v)) < minNormal) return neg ? 0x18 : 0x14;
++	return neg ? 0x08 : 0x04;
++}
++
++void
++setFprf(PPUThread& ppu, uint64_t v, bool single) {
++	ppu.reg.fpscr = (ppu.reg.fpscr & ~kFprfMask) | (classify(v, single) << kFprfShift);
++}
++
++// ---- arithmetic core ----------------------------------------------------------------
++struct Result {
++	uint64_t	bits{ 0 };
++	uint32_t	flags{ 0 };		// host exception flags
++	bool		rounded{ false };	// FR: the magnitude was rounded up
++};
++
++double
++toDouble(__m128d v) { return _mm_cvtsd_f64(v); }
++
++// op() does one double precision SSE operation on values hidden behind volatile.
++template<typename Op>
++Result
++roundDouble(uint32_t rn, Op op) {
++	HostEnv env{};
++
++	env.Set(kRoundZero);
++	volatile double truncated{ op() };
++
++	env.Set(rn);
++	volatile double value{ op() };
++	const uint32_t flags{ env.Flags() };
++
++	return { asBits(value), flags, std::fabs(value) > std::fabs(truncated) };
++}
++
++// Single precision: compute in double with "round to odd", then round once to float.
++// This gives the correctly rounded result, also for fused multiply-add.
++template<typename Op>
++Result
++roundSingle(uint32_t rn, Op op) {
++	HostEnv env{};
++
++	env.Set(kRoundZero);
++	volatile double truncated{ op() };
++	const uint32_t first{ env.Flags() };
++
++	uint64_t odd{ asBits(truncated) };
++	if ((first & kHostInexact) && !isInf(odd)) odd |= 1;
++
++	env.Set(rn);
++	volatile double wide{ asDouble(odd) };
++	volatile float narrow{ _mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), _mm_set_sd(wide))) };
++	const uint32_t flags{ first & (kHostInvalid | kHostZeroDiv | kHostInexact) };
++	const uint32_t conv{ env.Flags() };
++
++	const double value{ static_cast<double>(narrow) };
++	return { asBits(value), flags | conv, std::fabs(value) > std::fabs(truncated) };
++}
++
++// Writes FPSCR and frD. vx holds the invalid-operation causes found by the caller.
++void
++commit(PPUThread& ppu, const Result& r, uint32_t vx, bool single, bool negate = false) {
++	uint32_t bits{ vx };
++	if (r.flags & kHostZeroDiv) bits |= ZX;
++	if (r.flags & kHostOverflow) bits |= OX;
++	if (r.flags & kHostUnderflow) bits |= UX;
++
++	ppu.reg.fpscr &= ~(FR | FI);
++	if (r.flags & kHostInexact) {
++		bits |= XX;
++		ppu.reg.fpscr |= FI;
++		if (r.rounded) ppu.reg.fpscr |= FR;
++	}
++	raise(ppu, bits);
++
++	// An enabled invalid or zero-divide exception leaves the target unchanged.
++	const bool suppressed{ (vx && (ppu.reg.fpscr & VE)) ||
++		((r.flags & kHostZeroDiv) && (ppu.reg.fpscr & ZE)) };
++
++	if (!suppressed) {
++		uint64_t value{ r.bits };
++		if (negate && !isNan(value)) value ^= kSignBit;
++		ppu.reg.fpr[ppu.inst.frd.Get()] = value;
++		setFprf(ppu, value, single);
++	}
++	updateCr1(ppu);
++}
++
++// PowerPC picks the NaN from frA, then frB, then frC, and quiets it.
++void
++commitNan(PPUThread& ppu, uint64_t nan, uint32_t vx, bool single) {
++	nan |= kQuietBit;
++	if (single) nan &= ~0x1FFFFFFFull;
++	commit(ppu, Result{ nan }, vx, single);
++}
++
++uint64_t fprA(const PPUThread& p) { return p.reg.fpr[p.inst.fra.Get()]; }
++uint64_t fprB(const PPUThread& p) { return p.reg.fpr[p.inst.frb.Get()]; }
++uint64_t fprC(const PPUThread& p) { return p.reg.fpr[p.inst.frc.Get()]; }
++uint32_t roundingMode(const PPUThread& p) { return p.reg.fpscr & 3; }
++
++template<bool Single, typename Op>
++Result
++rounded(const PPUThread& ppu, Op op) {
++	if constexpr (Single) return roundSingle(roundingMode(ppu), op);
++	else return roundDouble(roundingMode(ppu), op);
++}
++
++enum class Bin { Add, Sub, Mul, Div };
++
++// add/sub/div use frA and frB, mul uses frA and frC.
++template<Bin Kind, bool Single>
++void
++binary(PPUThread& ppu) {
++	const uint64_t a{ fprA(ppu) };
++	const uint64_t b{ Kind == Bin::Mul ? fprC(ppu) : fprB(ppu) };
++
++	uint32_t vx{ (isSNan(a) || isSNan(b)) ? VXSNAN : 0u };
++	if (isNan(a) || isNan(b)) return commitNan(ppu, isNan(a) ? a : b, vx, Single);
++
++	volatile double x{ asDouble(a) };
++	volatile double y{ asDouble(b) };
++
++	Result r{ rounded<Single>(ppu, [&] {
++		const __m128d l{ _mm_set_sd(x) };
++		const __m128d m{ _mm_set_sd(y) };
++		if constexpr (Kind == Bin::Add) return toDouble(_mm_add_sd(l, m));
++		else if constexpr (Kind == Bin::Sub) return toDouble(_mm_sub_sd(l, m));
++		else if constexpr (Kind == Bin::Mul) return toDouble(_mm_mul_sd(l, m));
++		else return toDouble(_mm_div_sd(l, m));
++		}) };
++
++	if (r.flags & kHostInvalid) {
++		if constexpr (Kind == Bin::Mul) vx |= VXIMZ;
++		else if constexpr (Kind == Bin::Div) vx |= isZero(a) ? VXZDZ : VXIDI;
++		else vx |= VXISI;
++		r.bits = kDefaultNan;
++	}
++	commit(ppu, r, vx, Single);
++}
++
++// (frA * frC) +/- frB, optionally negated.
++template<bool Subtract, bool Negate, bool Single>
++void
++fused(PPUThread& ppu) {
++	const uint64_t a{ fprA(ppu) };
++	const uint64_t b{ fprB(ppu) };
++	const uint64_t c{ fprC(ppu) };
++
++	uint32_t vx{ (isSNan(a) || isSNan(b) || isSNan(c)) ? VXSNAN : 0u };
++	if ((isInf(a) && isZero(c)) || (isZero(a) && isInf(c))) vx |= VXIMZ;
++
++	if (isNan(a) || isNan(b) || isNan(c))
++		return commitNan(ppu, isNan(a) ? a : isNan(b) ? b : c, vx, Single);
++
++	volatile double x{ asDouble(a) };
++	volatile double y{ asDouble(c) };
++	volatile double z{ asDouble(Subtract ? b ^ kSignBit : b) };
++
++	Result r{ rounded<Single>(ppu, [&] {
++		return toDouble(_mm_fmadd_sd(_mm_set_sd(x), _mm_set_sd(y), _mm_set_sd(z)));
++		}) };
++
++	if ((r.flags & kHostInvalid) || (vx & VXIMZ)) {
++		if (!(vx & VXIMZ)) vx |= VXISI;
++		r.bits = kDefaultNan;
++		r.flags = 0;
++	}
++	commit(ppu, r, vx, Single, Negate);
++}
++
++enum class Un { Sqrt, Reciprocal, RecipSqrt };
++
++template<Un Kind, bool Single>
++void
++unary(PPUThread& ppu) {
++	const uint64_t b{ fprB(ppu) };
++	uint32_t vx{ isSNan(b) ? VXSNAN : 0u };
++	if (isNan(b)) return commitNan(ppu, b, vx, Single);
++
++	volatile double x{ asDouble(b) };
++	Result r{ rounded<Single>(ppu, [&] {
++		const __m128d v{ _mm_set_sd(x) };
++		const __m128d one{ _mm_set_sd(1.0) };
++		if constexpr (Kind == Un::Sqrt) return toDouble(_mm_sqrt_sd(v, v));
++		else if constexpr (Kind == Un::Reciprocal) return toDouble(_mm_div_sd(one, v));
++		else return toDouble(_mm_div_sd(one, _mm_sqrt_sd(v, v)));
++		}) };
++
++	if (r.flags & kHostInvalid) {
++		vx |= VXSQRT;
++		r.bits = kDefaultNan;
++	}
++	commit(ppu, r, vx, Single);
++}
++
++// ---- rounding and conversion --------------------------------------------------------
++void
++frsp(PPUThread& ppu) {
++	const uint64_t b{ fprB(ppu) };
++	if (isNan(b)) return commitNan(ppu, b, isSNan(b) ? VXSNAN : 0u, true);
++
++	volatile double x{ asDouble(b) };
++	commit(ppu, roundSingle(roundingMode(ppu), [&] { return static_cast<double>(x); }), 0, true);
++}
++
++void
++fcfid(PPUThread& ppu) {
++	volatile int64_t v{ static_cast<int64_t>(fprB(ppu)) };
++	commit(ppu, roundDouble(roundingMode(ppu), [&] {
++		return toDouble(_mm_cvtsi64_sd(_mm_setzero_pd(), v));
++		}), 0, false);
++}
++
++template<typename I, bool Truncate>
++void
++toInteger(PPUThread& ppu) {
++	constexpr int64_t lo{ std::numeric_limits<I>::min() };
++	constexpr int64_t hi{ std::numeric_limits<I>::max() };
++
++	const uint64_t b{ fprB(ppu) };
++	uint32_t bits{ isSNan(b) ? VXSNAN : 0u };
++	int64_t value{ lo };
++	bool inexact{ false };
++	bool up{ false };
++
++	if (isNan(b)) {
++		bits |= VXCVI;
++	}
++	else {
++		const double x{ asDouble(b) };
++
++		if (x >= 0x1p63) { value = hi; bits |= VXCVI; }
++		else if (x < -0x1p63) { value = lo; bits |= VXCVI; }
++		else {
++			HostEnv env{};
++			env.Set(Truncate ? kRoundZero : roundingMode(ppu));
++			volatile double v{ x };
++			const int64_t n{ _mm_cvtsd_si64(_mm_set_sd(v)) };
++
++			if (n > hi) { value = hi; bits |= VXCVI; }
++			else if (n < lo) { value = lo; bits |= VXCVI; }
++			else {
++				value = n;
++				inexact = (env.Flags() & kHostInexact) != 0;
++				up = inexact && std::fabs(static_cast<double>(n)) > std::fabs(x);
++			}
++		}
++	}
++
++	ppu.reg.fpscr &= ~(FR | FI);
++	if (inexact) {
++		bits |= XX;
++		ppu.reg.fpscr |= up ? (FI | FR) : FI;
++	}
++	raise(ppu, bits);
++
++	// The word forms leave the upper half undefined, it is sign extended here.
++	if (!((bits & (VXSNAN | VXCVI)) && (ppu.reg.fpscr & VE)))
++		ppu.reg.fpr[ppu.inst.frd.Get()] = static_cast<uint64_t>(value);
++	updateCr1(ppu);
++}
++
++// ---- compare, select, move ----------------------------------------------------------
++template<bool Ordered>
++void
++compare(PPUThread& ppu) {
++	const uint64_t a{ fprA(ppu) };
++	const uint64_t b{ fprB(ppu) };
++	uint32_t c{ 0x1 };	// unordered
++
++	if (!isNan(a) && !isNan(b)) {
++		const double x{ asDouble(a) };
++		const double y{ asDouble(b) };
++		c = x < y ? 0x8 : x > y ? 0x4 : 0x2;
++	}
++
++	const uint32_t shift{ (7 - ppu.inst.crfd.Get()) * 4 };
++	ppu.reg.cr = (ppu.reg.cr & ~(0xFu << shift)) | (c << shift);
++	ppu.reg.fpscr = (ppu.reg.fpscr & ~kFpccMask) | (c << kFprfShift);
++
++	const bool signaling{ isSNan(a) || isSNan(b) };
++	uint32_t bits{ signaling ? VXSNAN : 0u };
++	if (Ordered && c == 0x1 && (!signaling || !(ppu.reg.fpscr & VE))) bits |= VXVC;
++	raise(ppu, bits);
++}
++
++void
++fsel(PPUThread& ppu) {
++	const uint64_t a{ fprA(ppu) };
++	const bool useC{ !isNan(a) && asDouble(a) >= 0.0 };
++	ppu.reg.fpr[ppu.inst.frd.Get()] = useC ? fprC(ppu) : fprB(ppu);
++	updateCr1(ppu);
++}
++
++template<uint64_t Keep, uint64_t Set, uint64_t Flip>
++void
++move(PPUThread& ppu) {
++	ppu.reg.fpr[ppu.inst.frd.Get()] = ((fprB(ppu) & Keep) | Set) ^ Flip;
++	updateCr1(ppu);
++}
++
++// ---- FPSCR --------------------------------------------------------------------------
++void
++mffs(PPUThread& ppu) {
++	ppu.reg.fpr[ppu.inst.frd.Get()] = ppu.reg.fpscr;
++	updateCr1(ppu);
++}
++
++void
++mcrfs(PPUThread& ppu) {
++	const uint32_t from{ (7 - ppu.inst.crfs.Get()) * 4 };
++	const uint32_t to{ (7 - ppu.inst.crfd.Get()) * 4 };
++	const uint32_t field{ (ppu.reg.fpscr >> from) & 0xF };
++
++	ppu.reg.cr = (ppu.reg.cr & ~(0xFu << to)) | (field << to);
++	ppu.reg.fpscr &= ~((0xFu << from) & (FX | kSticky));	// copied exception bits are cleared
++	updateSummary(ppu.reg.fpscr);
++}
++
++void
++mtfsb0(PPUThread& ppu) {
++	ppu.reg.fpscr &= ~(Bit(ppu.inst.crbd.Get()) & ~(FEX | VX));
++	updateSummary(ppu.reg.fpscr);
++	updateCr1(ppu);
++}
++
++void
++mtfsb1(PPUThread& ppu) {
++	raise(ppu, Bit(ppu.inst.crbd.Get()) & ~(FEX | VX));
++	updateCr1(ppu);
++}
++
++// Explicit writes: FX takes the new value, FEX and VX stay derived.
++void
++writeFpscr(PPUThread& ppu, uint32_t mask, uint32_t value) {
++	mask &= ~(FEX | VX);
++	ppu.reg.fpscr = (ppu.reg.fpscr & ~mask) | (value & mask);
++	updateSummary(ppu.reg.fpscr);
++	updateCr1(ppu);
++}
++
++void
++mtfsfi(PPUThread& ppu) {
++	const uint32_t shift{ (7 - ppu.inst.crfd.Get()) * 4 };
++	const uint32_t imm{ (ppu.inst.raw >> 12) & 0xF };
++	writeFpscr(ppu, 0xFu << shift, imm << shift);
++}
++
++void
++mtfsf(PPUThread& ppu) {
++	uint32_t mask{ 0 };
++	for (uint32_t i{ 0 }; i < 8; ++i)
++		if (ppu.inst.fm.Get() & (0x80u >> i)) mask |= 0xFu << (28 - 4 * i);
++
++	writeFpscr(ppu, mask, static_cast<uint32_t>(fprB(ppu)));
++}
++
++// ---- loads / stores -----------------------------------------------------------------
++// lfs: widen without touching NaN payloads.
++uint64_t
++singleToDouble(uint32_t w) {
++	const uint64_t sign{ uint64_t{ w & 0x80000000u } << 32 };
++	const uint32_t exp{ (w >> 23) & 0xFF };
++	uint64_t frac{ w & 0x007FFFFFu };
++
++	if (exp == 0xFF) return sign | (0x7FFull << 52) | (frac << 29);
++	if (exp != 0) return sign | (uint64_t{ exp + 896u } << 52) | (frac << 29);
++	if (!frac) return sign;
++
++	uint32_t e{ 897 };
++	while (!(frac & 0x00800000u)) {
++		frac <<= 1;
++		--e;
++	}
++	return sign | (uint64_t{ e } << 52) | ((frac & 0x007FFFFFu) << 29);
++}
++
++// stfs: the manual's SINGLE() conversion, which does not round.
++uint32_t
++doubleToSingle(uint64_t v) {
++	const uint32_t exp{ static_cast<uint32_t>((v >> 52) & 0x7FF) };
++	const uint32_t sign{ static_cast<uint32_t>(v >> 32) & 0x80000000u };
++
++	if (exp > 896 || !(v & ~kSignBit))
++		return (static_cast<uint32_t>(v >> 32) & 0xC0000000u) |
++			(static_cast<uint32_t>(v >> 29) & 0x3FFFFFFFu);
++
++	if (exp >= 874) {
++		const uint64_t mant{ (1ull << 52) | (v & 0x000FFFFFFFFFFFFFull) };
++		return sign | static_cast<uint32_t>((mant >> (897 - exp)) >> 29);
++	}
++	return sign;
++}
++
++enum class Fmt { Single, Double, IntWord };
++
++// D-form: (RA|0) + d. X-form: (RA|0) + RB. Update forms write the address to RA.
++template<bool Store, Fmt Format, bool Indexed, bool Update>
++void
++memoryOp(PPUThread& ppu) {
++	auto& gpr{ ppu.reg.gpr };
++	const uint32_t ra{ ppu.inst.ra.Get() };
++	const uint64_t base{ (!Update && ra == 0) ? 0 : gpr[ra] };
++	const uint64_t offset{ Indexed
++		? gpr[ppu.inst.rb.Get()]
++		: static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.simm.Get())) };
++	const uint64_t ea{ base + offset };
++	const uint32_t addr{ static_cast<uint32_t>(ea) };
++	constexpr uint32_t size{ Format == Fmt::Double ? 8u : 4u };
++
++	if (!ppu.guestMem->IsCommitted(addr, size)) {
++		ppu.memAccess = 1;
++		return;
++	}
++
++	uint64_t& f{ ppu.reg.fpr[ppu.inst.frd.Get()] };	// same field as frS
++
++	if constexpr (Store) {
++		if constexpr (Format == Fmt::Double) ppu.guestMem->Write64(addr, f);
++		else if constexpr (Format == Fmt::Single) ppu.guestMem->Write32(addr, doubleToSingle(f));
++		else ppu.guestMem->Write32(addr, static_cast<uint32_t>(f));
++	}
++	else {
++		if constexpr (Format == Fmt::Double) f = ppu.guestMem->Read64(addr);
++		else f = singleToDouble(ppu.guestMem->Read32(addr));
++	}
++
++	if constexpr (Update) gpr[ra] = ea;
++}
++}
++}
++
++void(*GetFpuOp(InstMnemonic mnemonic))(PPUThread&) {
++	using namespace fpu;
++	using M = InstMnemonic;
++	constexpr uint64_t kAll{ ~0ull };
++
++	switch (mnemonic) {
++		// ---- loads / stores			store, format, indexed, update
++	case M::Lfs:	return memoryOp<false, Fmt::Single, false, false>;
++	case M::Lfsu:	return memoryOp<false, Fmt::Single, false, true>;
++	case M::Lfsx:	return memoryOp<false, Fmt::Single, true, false>;
++	case M::Lfsux:	return memoryOp<false, Fmt::Single, true, true>;
++	case M::Lfd:	return memoryOp<false, Fmt::Double, false, false>;
++	case M::Lfdu:	return memoryOp<false, Fmt::Double, false, true>;
++	case M::Lfdx:	return memoryOp<false, Fmt::Double, true, false>;
++	case M::Lfdux:	return memoryOp<false, Fmt::Double, true, true>;
++	case M::Stfs:	return memoryOp<true, Fmt::Single, false, false>;
++	case M::Stfsu:	return memoryOp<true, Fmt::Single, false, true>;
++	case M::Stfsx:	return memoryOp<true, Fmt::Single, true, false>;
++	case M::Stfsux:	return memoryOp<true, Fmt::Single, true, true>;
++	case M::Stfd:	return memoryOp<true, Fmt::Double, false, false>;
++	case M::Stfdu:	return memoryOp<true, Fmt::Double, false, true>;
++	case M::Stfdx:	return memoryOp<true, Fmt::Double, true, false>;
++	case M::Stfdux:	return memoryOp<true, Fmt::Double, true, true>;
++	case M::Stfiwx:	return memoryOp<true, Fmt::IntWord, true, false>;
++
++		// ---- single precision
++	case M::Fadds:		return binary<Bin::Add, true>;
++	case M::Fsubs:		return binary<Bin::Sub, true>;
++	case M::Fmuls:		return binary<Bin::Mul, true>;
++	case M::Fdivs:		return binary<Bin::Div, true>;
++	case M::Fsqrts:		return unary<Un::Sqrt, true>;
++	case M::Fres:		return unary<Un::Reciprocal, true>;
++	case M::Frsqrtes:	return unary<Un::RecipSqrt, true>;
++	case M::Fmadds:		return fused<false, false, true>;
++	case M::Fmsubs:		return fused<true, false, true>;
++	case M::Fnmadds:	return fused<false, true, true>;
++	case M::Fnmsubs:	return fused<true, true, true>;
++
++		// ---- double precision
++	case M::Fadd:		return binary<Bin::Add, false>;
++	case M::Fsub:		return binary<Bin::Sub, false>;
++	case M::Fmul:		return binary<Bin::Mul, false>;
++	case M::Fdiv:		return binary<Bin::Div, false>;
++	case M::Fsqrt:		return unary<Un::Sqrt, false>;
++	case M::Fre:		return unary<Un::Reciprocal, false>;
++	case M::Frsqrte:	return unary<Un::RecipSqrt, false>;
++	case M::Fmadd:		return fused<false, false, false>;
++	case M::Fmsub:		return fused<true, false, false>;
++	case M::Fnmadd:		return fused<false, true, false>;
++	case M::Fnmsub:		return fused<true, true, false>;
++
++		// ---- compare / convert / select / move
++	case M::Fcmpu:		return compare<false>;
++	case M::Fcmpo:		return compare<true>;
++	case M::Frsp:		return frsp;
++	case M::Fctiw:		return toInteger<int32_t, false>;
++	case M::Fctiwz:		return toInteger<int32_t, true>;
++	case M::Fctid:		return toInteger<int64_t, false>;
++	case M::Fctidz:		return toInteger<int64_t, true>;
++	case M::Fcfid:		return fcfid;
++	case M::Fsel:		return fsel;
++	case M::Fmr:		return move<kAll, 0, 0>;
++	case M::Fneg:		return move<kAll, 0, kSignBit>;
++	case M::Fabs:		return move<~kSignBit, 0, 0>;
++	case M::Fnabs:		return move<kAll, kSignBit, 0>;
++
++		// ---- FPSCR
++	case M::Mffs:		return mffs;
++	case M::Mcrfs:		return mcrfs;
++	case M::Mtfsfi:		return mtfsfi;
++	case M::Mtfsf:		return mtfsf;
++	case M::Mtfsb0:		return mtfsb0;
++	case M::Mtfsb1:		return mtfsb1;
++
++	default:			return nullptr;
++	}
++}
+diff --git a/PS3Player/Emu/PPU/PPUFpu.h b/PS3Player/Emu/PPU/PPUFpu.h
+new file mode 100644
+index 0000000..cd60631
+--- /dev/null
++++ b/PS3Player/Emu/PPU/PPUFpu.h
+@@ -0,0 +1,6 @@
++#pragma once
++#include <PS3Player/Emu/PPU/PPU.h>
++
++// Returns the handler for a floating-point mnemonic (loads/stores, arithmetic,
++// compare, convert, move and FPSCR), or nullptr.
++void(*GetFpuOp(InstMnemonic mnemonic))(PPUThread&);
+diff --git a/PS3Player/Emu/PPU/PPUInstructions.cpp b/PS3Player/Emu/PPU/PPUInstructions.cpp
+index fd21dd4..c19a8ec 100644
+--- a/PS3Player/Emu/PPU/PPUInstructions.cpp
++++ b/PS3Player/Emu/PPU/PPUInstructions.cpp
+@@ -81,7 +81,9 @@ constexpr static InstData gOpCode1E[]{
+ };
+ 
+ const InstData& selectOpCode1E(const InstField& field) {
+-	return gOpCode1E[field.xoMds];
++	static constexpr InstData invalid{};
++	const uint32_t xo{ field.xoMds };
++	return xo < std::size(gOpCode1E) ? gOpCode1E[xo] : invalid;
+ }
+ 
+ constexpr static xoDefinition gOpCode1FDefs[]{
+@@ -206,6 +208,9 @@ constexpr static xoDefinition gOpCode1FDefs[]{
+ 	{ 438, { InstMnemonic::Ecowx,  { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//ecowx RS,RA,RB
+ 	{ 371, { InstMnemonic::Mftb,   { InstOperand::RD, InstOperand::TBR } } },										//mftb RT,TBR
+ 	{ 854, { InstMnemonic::Eieio,  {} } },																		//eieio
++	{ 532, { InstMnemonic::Ldbrx,  { InstOperand::RD, InstOperand::RA0, InstOperand::RB } } },					//ldbrx
++	{ 660, { InstMnemonic::Stdbrx, { InstOperand::RS, InstOperand::RA0, InstOperand::RB } } },					//stdbrx
++	{ 122, { InstMnemonic::Popcntb,{ InstOperand::RA, InstOperand::RS } } },									//popcntb
+ };
+ 
+ constexpr auto gOpCode1F{ addVmx(buildOpTable<1024>(gOpCode1FDefs), VmxForm::X) };
+@@ -221,7 +226,9 @@ constexpr static InstData gOpCode3A[] {
+ };
+ 
+ const InstData& selectOpCode3A(const InstField& field) {
+-	return gOpCode3A[field.xoDs];
++	static constexpr InstData invalid{};
++	const uint32_t xo{ field.xoDs };
++	return xo < std::size(gOpCode3A) ? gOpCode3A[xo] : invalid;
+ }
+ 
+ constexpr static xoDefinition gOpCode3BDefs[]{
+@@ -250,7 +257,9 @@ constexpr static InstData gOpCode3E []{
+ };
+ 
+ const InstData& selectOpCode3E(const InstField& field) {
+-	return gOpCode3E[field.xoDs];
++	static constexpr InstData invalid{};
++	const uint32_t xo{ field.xoDs };
++	return xo < std::size(gOpCode3E) ? gOpCode3E[xo] : invalid;
+ }
+ 
+ constexpr static xoDefinition gOpCode3FADefs[]{
+diff --git a/PS3Player/Emu/PPU/PPUInstructions.h b/PS3Player/Emu/PPU/PPUInstructions.h
+index d899860..dd6f1d0 100644
+--- a/PS3Player/Emu/PPU/PPUInstructions.h
++++ b/PS3Player/Emu/PPU/PPUInstructions.h
+@@ -408,6 +408,11 @@ enum class InstMnemonic {
+ 	Fre,
+ 	Frsqrtes,
+ 
++	// ---- Cell / ISA 2.02 additions ----
++	Ldbrx,
++	Stdbrx,
++	Popcntb,
++
+ 	HLE_CALL,
+ 
+ 	// ---- VMX (must stay after HLE_CALL, see PPUCycle) ----
+diff --git a/PS3Player/PS3Player.vcxproj b/PS3Player/PS3Player.vcxproj
+index 4480173..913568e 100644
+--- a/PS3Player/PS3Player.vcxproj
++++ b/PS3Player/PS3Player.vcxproj
+@@ -162,6 +162,7 @@
+     <ClCompile Include="Emu\PPU\PPU.cpp" />
+     <ClCompile Include="Emu\PPU\PPUFetch.cpp" />
+     <ClCompile Include="Emu\PPU\PPUVmx.cpp" />
++    <ClCompile Include="Emu\PPU\PPUFpu.cpp" />
+     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
+     <ClCompile Include="Emu\Process.cpp" />
+     <ClCompile Include="LV2\Kernel\sys_ss.cpp" />
+@@ -199,6 +200,7 @@
+     <ClInclude Include="Emu\PPU\PPUFetch.h" />
+     <ClInclude Include="Emu\PPU\PPUVmx.inl" />
+     <ClInclude Include="Emu\PPU\PPUVmx.h" />
++    <ClInclude Include="Emu\PPU\PPUFpu.h" />
+     <ClInclude Include="Emu\PPU\PPUInstructions.h" />
+     <ClInclude Include="Emu\Process.h" />
+     <ClInclude Include="LV2\Kernel\sys_prx.h" />
+diff --git a/PS3Player/PS3Player.vcxproj.filters b/PS3Player/PS3Player.vcxproj.filters
+index 0b534ee..7dba2cc 100644
+--- a/PS3Player/PS3Player.vcxproj.filters
++++ b/PS3Player/PS3Player.vcxproj.filters
+@@ -36,6 +36,9 @@
+     <ClCompile Include="Emu\PPU\PPUVmx.cpp">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="Emu\PPU\PPUFpu.cpp">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="Emu\Process.cpp">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+@@ -125,6 +128,9 @@
+     <ClInclude Include="Emu\PPU\PPUVmx.h">
+       <Filter>Header Files</Filter>
+     </ClInclude>
++    <ClInclude Include="Emu\PPU\PPUFpu.h">
++      <Filter>Header Files</Filter>
++    </ClInclude>
+     <ClInclude Include="Emu\Emu.h">
+       <Filter>Header Files</Filter>
+     </ClInclude>

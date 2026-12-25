@@ -408,6 +408,11 @@ enum class InstMnemonic {
 	Fre,
 	Frsqrtes,
 
+	// ---- Cell / ISA 2.02 additions ----
+	Ldbrx,
+	Stdbrx,
+	Popcntb,
+
 	HLE_CALL,
 
 	// ---- VMX (must stay after HLE_CALL, see PPUCycle) ----

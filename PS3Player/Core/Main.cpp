@@ -53,7 +53,7 @@ int main(int argc, char* argv[]) {
 	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libsysutil.prx", cfg.keyFilePath.c_str());
 	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libsysmodule.prx", cfg.keyFilePath.c_str());
 	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libfs.prx", cfg.keyFilePath.c_str());
-	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libgem.prx", cfg.keyFilePath.c_str());
+	//DumpPrxNids("D:\\CEX\\dev_flash\\sys\\external\\libgcm_sys.prx", cfg.keyFilePath.c_str());
 
 	//return 0;
 

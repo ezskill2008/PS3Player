@@ -1,13 +1,16 @@
 #include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/PPU/PPUFetch.h>
+#include <PS3Player/Emu/PPU/PPUFpu.h>
 #include <PS3Player/Emu/PPU/PPUVmx.h>
 #include <PS3Player/LV2/Kernel/Syscall.h>
 #include <PS3Player/Emu/Process.h>
 #include <PS3Player/DissAsm/DissAsm.h>
 
+#include <array>
 #include <tuple>
 #include <utility>
 #include <cstddef>
+#include <cstring>
 #include <intrin.h>
 
 namespace detail {
@@ -469,6 +472,11 @@ crxor(PPUThread& ppu) {
 	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
 
 	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a ^ b);
+}
+
+void
+mcrf(PPUThread& ppu) {
+	cr::setCRField(ppu, ppu.inst.crfd.Get(), cr::getCRField(ppu, ppu.inst.crfs.Get()));
 }
 
 void
@@ -1208,6 +1216,88 @@ stmw(PPUThread& ppu) {
 
 		mem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[r]));
 	}
+}
+
+#pragma endregion
+#pragma region string, byte reversed doubleword, cache block
+// Moves 'count' bytes between memory and the low words of successive registers,
+// most significant byte first, wrapping from r31 to r0.
+inline void
+moveString(PPUThread& ppu, uint32_t ea, uint32_t count, bool store) {
+	if (!count) return;
+	if (!ppu.guestMem->IsCommitted(ea, count)) {
+		ppu.memAccess = 1;
+		return;
+	}
+
+	uint32_t r{ ppu.inst.rd.Get() };
+	for (uint32_t i{ 0 }; i < count; ++i) {
+		const uint32_t shift{ 24 - (i & 3) * 8 };
+
+		if (store) {
+			ppu.guestMem->Write8(ea + i, static_cast<uint8_t>(ppu.reg.gpr[r] >> shift));
+		}
+		else {
+			if (!(i & 3)) ppu.reg.gpr[r] = 0;
+			ppu.reg.gpr[r] |= static_cast<uint64_t>(ppu.guestMem->Read8(ea + i)) << shift;
+		}
+
+		if ((i & 3) == 3) r = (r + 1) & 31;
+	}
+}
+
+// (RA|0), and (RA|0) + RB
+inline uint32_t
+baseEa(const PPUThread& ppu) {
+	const uint32_t ra{ ppu.inst.ra.Get() };
+	return static_cast<uint32_t>(ra == 0 ? 0 : ppu.reg.gpr[ra]);
+}
+
+inline uint32_t
+indexedEa(const PPUThread& ppu) {
+	return baseEa(ppu) + static_cast<uint32_t>(ppu.reg.gpr[ppu.inst.rb.Get()]);
+}
+
+inline uint32_t
+nbCount(const PPUThread& ppu) {
+	const uint32_t nb{ ppu.inst.nb.Get() };
+	return nb ? nb : 32;
+}
+
+void lswi(PPUThread& ppu) { moveString(ppu, baseEa(ppu), nbCount(ppu), false); }
+void stswi(PPUThread& ppu) { moveString(ppu, baseEa(ppu), nbCount(ppu), true); }
+void lswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), false); }
+void stswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), true); }
+
+void
+ldbrx(PPUThread& ppu) {
+	const uint32_t ea{ indexedEa(ppu) };
+	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
+		ppu.memAccess = 1;
+		return;
+	}
+	ppu.reg.gpr[ppu.inst.rd.Get()] = _byteswap_uint64(ppu.guestMem->Read64(ea));
+}
+
+void
+stdbrx(PPUThread& ppu) {
+	const uint32_t ea{ indexedEa(ppu) };
+	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
+		ppu.memAccess = 1;
+		return;
+	}
+	ppu.guestMem->Write64(ea, _byteswap_uint64(ppu.reg.gpr[ppu.inst.rs.Get()]));
+}
+
+// The Cell PPU's cache block is 128 bytes.
+void
+dcbz(PPUThread& ppu) {
+	const uint32_t ea{ indexedEa(ppu) & ~127u };
+	if (!ppu.guestMem->IsCommitted(ea, 128)) {
+		ppu.memAccess = 1;
+		return;
+	}
+	std::memset(ppu.guestMem->Base() + ea, 0, 128);
 }
 
 #pragma endregion
@@ -2263,6 +2353,13 @@ mfcr(PPUThread& ppu) {
 	ppu.reg.gpr[rd] = static_cast<uint64_t>(ppu.reg.cr);
 }
 
+void
+mcrxr(PPUThread& ppu) {
+	const uint32_t bits{ static_cast<uint32_t>(ppu.reg.xer >> 28) & 0xF };	// SO OV CA 0
+	cr::setCRField(ppu, ppu.inst.crfd.Get(), static_cast<uint8_t>(bits));
+	ppu.reg.xer &= ~0xF0000000ull;
+}
+
 #pragma endregion
 }
 
@@ -2276,9 +2373,26 @@ void//TODO: Not correct?
 isync(PPUThread& ppu) {
 	std::atomic_thread_fence(std::memory_order_seq_cst);
 }
+
+void
+eieio(PPUThread&) {
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+
+// dcbf, dcbst, dcbt, dcbtst, icbi: nothing to do without an emulated cache.
+// A recompiler must invalidate translated blocks on icbi.
+void
+cacheHint(PPUThread&) {}
 }
 
 namespace misc {
+// eciwx / ecowx: external control is not available to PS3 programs.
+void
+externalControl(PPUThread& ppu) {
+	printf("eciwx/ecowx at CIA 0x%08X\n", ppu.cia);
+	ppu.exitReq = 1;
+}
+
 void
 mftb(PPUThread& ppu) {
 	DEFINE_OPS(rt, tbr);
@@ -2293,228 +2407,181 @@ mftb(PPUThread& ppu) {
 }
 }
 
-constexpr static instructionOp insts[static_cast<uint32_t>(InstMnemonic::Vaddubm)]{
-	nullptr,	//0
-	fixedp::tdi,	//1
-	fixedp::twi,	//2
-	fixedp::mulli,	//3
-	fixedp::subfic,	//4
-	fixedp::cmpli,	//5
-	fixedp::cmpi,	//6
-	fixedp::addic,	//7
-	fixedp::addicd,	//8
-	fixedp::addi,	//9
-	fixedp::addis,	//10
-	branch::bc,		//11
-	branch::sc,		//12
-	branch::b,		//13
-	fixedp::rlwimi,	//14
-	fixedp::rlwinm,	//15
-	fixedp::rlwnm,	//16
-	fixedp::ori,	//17
-	fixedp::oris,	//18
-	fixedp::xori,	//19
-	fixedp::xoris,	//20
-	fixedp::andi,	//21
-	fixedp::andis,	//22
-	fixedp::lwz,	//23
-	fixedp::lwzu,	//24
-	fixedp::lbz,	//25
-	fixedp::lbzu,	//26
-	fixedp::stw,	//27
-	fixedp::stwu,	//28
-	fixedp::stb,	//29
-	fixedp::stbu,	//30
-	fixedp::lhz,	//31
-	fixedp::lhzu,	//32
-	fixedp::lha,	//33
-	fixedp::lhau,	//34
-	fixedp::sth,	//35
-	fixedp::sthu,	//36
-	fixedp::lmw,	//37
-	fixedp::stmw,	//38
-	nullptr,	//39
-	nullptr,	//40
-	nullptr,	//41
-	nullptr,	//42
-	nullptr,	//43
-	nullptr,	//44
-	nullptr,	//45
-	nullptr,	//46
-	fixedp::ld,		//47
-	fixedp::ldu,	//48
-	fixedp::lwa,	//49
-	fixedp::std,	//50
-	fixedp::stdu,	//51
-	nullptr,	//52
-	branch::bclr,	//53
-	branch::crnor,	//54
-	branch::crandc,	//55
-	branch::crxor,	//56
-	branch::crnand,	//57
-	branch::crand,	//58
-	branch::creqv,	//59
-	branch::crorc,	//60
-	branch::cror,	//61
-	branch::bcctr,	//62
-	fixedp::rldicl,	//63
-	fixedp::rldicr,	//64
-	fixedp::rldic,	//65
-	fixedp::rldimi,	//66
-	fixedp::rldcl,	//67
-	fixedp::rldcr,	//68
-	fixedp::cmp,	//69
-	fixedp::cmpl,	//70
-	fixedp::tw,	//71
-	fixedp::td,	//72
-	fixedp::lbzx,	//73
-	fixedp::lbzux,	//74
-	fixedp::lhzx,	//75
-	fixedp::lhzux,	//76
-	fixedp::lhax,	//77
-	fixedp::lhaux,	//78
-	fixedp::lwzx,	//79
-	fixedp::lwzux,	//80
-	fixedp::lwax,	//81
-	fixedp::lwaux,	//82
-	fixedp::ldx,	//83
-	fixedp::ldux,	//84
-	fixedp::stbx,	//85
-	fixedp::stbux,	//86
-	fixedp::sthx,	//87
-	fixedp::sthux,	//88
-	fixedp::stwx,	//89
-	fixedp::stwux,	//90
-	fixedp::stdx,	//91
-	fixedp::stdux,	//92
-	fixedp::lhbrx,	//93
-	fixedp::lwbrx,	//94
-	fixedp::sthbrx,	//95
-	fixedp::stwbrx,	//96
-	nullptr,	//97
-	nullptr,	//98
-	nullptr,	//99
-	nullptr,	//100
-	fixedp::add,	//101
-	fixedp::addc,	//102
-	fixedp::adde,	//103
-	fixedp::addme,	//104
-	fixedp::addze,	//105
-	fixedp::subf,	//106
-	fixedp::subfc,	//107
-	fixedp::subfe,	//108
-	fixedp::subfme,	//109
-	fixedp::subfze,	//110
-	fixedp::neg,	//111
-	fixedp::mullw,	//112
-	fixedp::mulld,	//113
-	fixedp::mulhw,	//114
-	fixedp::mulhwu,	//115
-	fixedp::mulhd,	//116
-	fixedp::mulhdu,	//117
-	fixedp::divw,	//118
-	fixedp::divwu,	//119
-	fixedp::divd,	//120
-	fixedp::divdu,	//121
-	fixedp::andx,	//122
-	fixedp::andc,	//123
-	fixedp::orx,	//124
-	fixedp::orc,	//125
-	fixedp::xorx,	//126
-	fixedp::nand,	//127
-	fixedp::nor,	//128
-	fixedp::eqv,	//129
-	fixedp::extsb,	//130
-	fixedp::extsh,	//131
-	fixedp::extsw,	//132
-	fixedp::cntlzw,	//133
-	fixedp::cntlzd,	//134
-	fixedp::slw,	//135
-	fixedp::srw,	//136
-	fixedp::sraw,	//137
-	fixedp::srawi,	//138
-	fixedp::sld,	//139
-	fixedp::srd,	//140
-	fixedp::srad,	//141
-	fixedp::sradi,	//142
-	fixedp::mfspr,	//143
-	fixedp::mtspr,	//144
-	fixedp::mfcr,	//145
-	fixedp::mtcrf,	//146
-	nullptr,	//147
-	nullptr,	//148
-	nullptr,	//149
-	nullptr,	//150
-	nullptr,	//151
-	nullptr,	//152
-	nullptr,	//153
-	nullptr,	//154
-	nullptr,	//155
-	nullptr,	//156
-	nullptr,	//157
-	nullptr,	//158
-	nullptr,	//159
-	nullptr,	//160
-	nullptr,	//161
-	nullptr,	//162
-	nullptr,	//163
-	nullptr,	//164
-	nullptr,	//165
-	nullptr,	//166
-	nullptr,	//167
-	nullptr,	//168
-	nullptr,	//169
-	nullptr,	//170
-	nullptr,	//171
-	nullptr,	//172
-	nullptr,	//173
-	nullptr,	//174
-	nullptr,	//175
-	nullptr,	//176
-	nullptr,	//177
-	nullptr,	//178
-	nullptr,	//179
-	nullptr,	//180
-	nullptr,	//181
-	nullptr,	//182
-	nullptr,	//183
-	nullptr,	//184
-	nullptr,	//185
-	nullptr,	//186
-	nullptr,	//187
-	nullptr,	//188
-	nullptr,	//189
-	nullptr,	//190
-	nullptr,	//191
-	nullptr,	//192
-	nullptr,	//193
-	nullptr,	//194
-	nullptr,	//195
-	nullptr,	//196
-	nullptr,	//197
-	memory::sync,	//198
-	memory::isync,	//199
-	atomic::lwarx,	//200
-	atomic::ldarx,	//201
-	atomic::stwcx,	//202
-	atomic::stdcx,	//203
-	nullptr,	//204
-	nullptr,	//205
-	nullptr,	//206
-	nullptr,	//207
-	nullptr,	//208
-	nullptr,	//209
-	nullptr,	//210
-	nullptr,	//211
-	misc::mftb,		//212
-	nullptr,	//213
-	nullptr,	//214
-	nullptr,	//215
-	nullptr,	//216
-};
+using InstTable = std::array<instructionOp, static_cast<size_t>(InstMnemonic::Vaddubm)>;
 
-// VMX handlers live in PPUVmx.cpp
-static_assert(static_cast<size_t>(InstMnemonic::Vaddubm) == _countof(insts));
+// Integer, branch and system handlers. Floating point lives in PPUFpu.cpp (nullptr here),
+// VMX in PPUVmx.cpp.
+constexpr InstTable
+makeInstTable() {
+	InstTable t{};
+	const auto set{ [&t](InstMnemonic m, instructionOp op) { t[static_cast<size_t>(m)] = op; } };
+	using enum InstMnemonic;
+
+	set(Tdi, fixedp::tdi);
+	set(Twi, fixedp::twi);
+	set(Mulli, fixedp::mulli);
+	set(Subfic, fixedp::subfic);
+	set(Cmpli, fixedp::cmpli);
+	set(Cmpi, fixedp::cmpi);
+	set(Addic, fixedp::addic);
+	set(Addicd, fixedp::addicd);
+	set(Addi, fixedp::addi);
+	set(Addis, fixedp::addis);
+	set(Bc, branch::bc);
+	set(Sc, branch::sc);
+	set(B, branch::b);
+	set(Rlwimi, fixedp::rlwimi);
+	set(Rlwinm, fixedp::rlwinm);
+	set(Rlwnm, fixedp::rlwnm);
+	set(Ori, fixedp::ori);
+	set(Oris, fixedp::oris);
+	set(Xori, fixedp::xori);
+	set(Xoris, fixedp::xoris);
+	set(Andi, fixedp::andi);
+	set(Andis, fixedp::andis);
+	set(Lwz, fixedp::lwz);
+	set(Lwzu, fixedp::lwzu);
+	set(Lbz, fixedp::lbz);
+	set(Lbzu, fixedp::lbzu);
+	set(Stw, fixedp::stw);
+	set(Stwu, fixedp::stwu);
+	set(Stb, fixedp::stb);
+	set(Stbu, fixedp::stbu);
+	set(Lhz, fixedp::lhz);
+	set(Lhzu, fixedp::lhzu);
+	set(Lha, fixedp::lha);
+	set(Lhau, fixedp::lhau);
+	set(Sth, fixedp::sth);
+	set(Sthu, fixedp::sthu);
+	set(Lmw, fixedp::lmw);
+	set(Stmw, fixedp::stmw);
+	set(Ld, fixedp::ld);
+	set(Ldu, fixedp::ldu);
+	set(Lwa, fixedp::lwa);
+	set(Std, fixedp::std);
+	set(Stdu, fixedp::stdu);
+	set(Mcrf, branch::mcrf);
+	set(Bclr, branch::bclr);
+	set(Crnor, branch::crnor);
+	set(Crandc, branch::crandc);
+	set(Crxor, branch::crxor);
+	set(Crnand, branch::crnand);
+	set(Crand, branch::crand);
+	set(Creqv, branch::creqv);
+	set(Crorc, branch::crorc);
+	set(Cror, branch::cror);
+	set(Bcctr, branch::bcctr);
+	set(Rldicl, fixedp::rldicl);
+	set(Rldicr, fixedp::rldicr);
+	set(Rldic, fixedp::rldic);
+	set(Rldimi, fixedp::rldimi);
+	set(Rldcl, fixedp::rldcl);
+	set(Rldcr, fixedp::rldcr);
+	set(Cmp, fixedp::cmp);
+	set(Cmpl, fixedp::cmpl);
+	set(Tw, fixedp::tw);
+	set(Td, fixedp::td);
+	set(Lbzx, fixedp::lbzx);
+	set(Lbzux, fixedp::lbzux);
+	set(Lhzx, fixedp::lhzx);
+	set(Lhzux, fixedp::lhzux);
+	set(Lhax, fixedp::lhax);
+	set(Lhaux, fixedp::lhaux);
+	set(Lwzx, fixedp::lwzx);
+	set(Lwzux, fixedp::lwzux);
+	set(Lwax, fixedp::lwax);
+	set(Lwaux, fixedp::lwaux);
+	set(Ldx, fixedp::ldx);
+	set(Ldux, fixedp::ldux);
+	set(Stbx, fixedp::stbx);
+	set(Stbux, fixedp::stbux);
+	set(Sthx, fixedp::sthx);
+	set(Sthux, fixedp::sthux);
+	set(Stwx, fixedp::stwx);
+	set(Stwux, fixedp::stwux);
+	set(Stdx, fixedp::stdx);
+	set(Stdux, fixedp::stdux);
+	set(Lhbrx, fixedp::lhbrx);
+	set(Lwbrx, fixedp::lwbrx);
+	set(Sthbrx, fixedp::sthbrx);
+	set(Stwbrx, fixedp::stwbrx);
+	set(Lswi, fixedp::lswi);
+	set(Lswx, fixedp::lswx);
+	set(Stswi, fixedp::stswi);
+	set(Stswx, fixedp::stswx);
+	set(Add, fixedp::add);
+	set(Addc, fixedp::addc);
+	set(Adde, fixedp::adde);
+	set(Addme, fixedp::addme);
+	set(Addze, fixedp::addze);
+	set(Subf, fixedp::subf);
+	set(Subfc, fixedp::subfc);
+	set(Subfe, fixedp::subfe);
+	set(Subfme, fixedp::subfme);
+	set(Subfze, fixedp::subfze);
+	set(Neg, fixedp::neg);
+	set(Mullw, fixedp::mullw);
+	set(Mulld, fixedp::mulld);
+	set(Mulhw, fixedp::mulhw);
+	set(Mulhwu, fixedp::mulhwu);
+	set(Mulhd, fixedp::mulhd);
+	set(Mulhdu, fixedp::mulhdu);
+	set(Divw, fixedp::divw);
+	set(Divwu, fixedp::divwu);
+	set(Divd, fixedp::divd);
+	set(Divdu, fixedp::divdu);
+	set(And, fixedp::andx);
+	set(Andc, fixedp::andc);
+	set(Or, fixedp::orx);
+	set(Orc, fixedp::orc);
+	set(Xor, fixedp::xorx);
+	set(Nand, fixedp::nand);
+	set(Nor, fixedp::nor);
+	set(Eqv, fixedp::eqv);
+	set(Extsb, fixedp::extsb);
+	set(Extsh, fixedp::extsh);
+	set(Extsw, fixedp::extsw);
+	set(Cntlzw, fixedp::cntlzw);
+	set(Cntlzd, fixedp::cntlzd);
+	set(Slw, fixedp::slw);
+	set(Srw, fixedp::srw);
+	set(Sraw, fixedp::sraw);
+	set(Srawi, fixedp::srawi);
+	set(Sld, fixedp::sld);
+	set(Srd, fixedp::srd);
+	set(Srad, fixedp::srad);
+	set(Sradi, fixedp::sradi);
+	set(Mfspr, fixedp::mfspr);
+	set(Mtspr, fixedp::mtspr);
+	set(Mfcr, fixedp::mfcr);
+	set(Mtcrf, fixedp::mtcrf);
+	set(Mfocrf, fixedp::mfcr);
+	set(Mtocrf, fixedp::mtcrf);
+	set(Mcrxr, fixedp::mcrxr);
+	set(Sync, memory::sync);
+	set(Isync, memory::isync);
+	set(Lwarx, atomic::lwarx);
+	set(Ldarx, atomic::ldarx);
+	set(Stwcx, atomic::stwcx);
+	set(Stdcx, atomic::stdcx);
+	set(Dcbf, memory::cacheHint);
+	set(Dcbst, memory::cacheHint);
+	set(Dcbt, memory::cacheHint);
+	set(Dcbtst, memory::cacheHint);
+	set(Dcbz, fixedp::dcbz);
+	set(Icbi, memory::cacheHint);
+	set(Eciwx, misc::externalControl);
+	set(Ecowx, misc::externalControl);
+	set(Mftb, misc::mftb);
+	set(Eieio, memory::eieio);
+	set(Ldbrx, fixedp::ldbrx);
+	set(Stdbrx, fixedp::stdbrx);
+	set(Popcntb, fixedp::popcntb);
+
+	return t;
+}
+
+constexpr static InstTable insts{ makeInstTable() };
 
 bool
 PPUCycle(
@@ -2551,9 +2618,10 @@ PPUCycle(
 	PPUFetchOperands(ppu);
 
 	const InstMnemonic mnemonic{ ppu.instData.mnemonic };
-	const instructionOp op{ mnemonic >= InstMnemonic::Vaddubm
+	instructionOp op{ mnemonic >= InstMnemonic::Vaddubm
 		? GetVmxOp(mnemonic)
 		: insts[static_cast<uint32_t>(mnemonic)] };
+	if (!op) op = GetFpuOp(mnemonic);
 	if (!op) {
 		printf("Above instruction is not implemented!");
 		PPUDump(ppu);
