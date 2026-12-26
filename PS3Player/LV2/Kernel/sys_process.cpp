@@ -18,6 +18,14 @@ sys_process_getpid(
 	return thread.process->mProcId;
 }
 
+int
+sys_process_is_spu_lock_line_reservation_address(
+	PPUThread& thread, 
+	void* addr, 
+	uint64_t flags) {
+	return thread.guestMem->IsSpuReservationAddress(thread.guestMem->ToGuest(addr), flags);
+}
+
 void
 sys_process_exit2(
 	PPUThread& thread,

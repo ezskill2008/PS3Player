@@ -22,6 +22,8 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
 
     arr[1] = &functionBinding<sys_process_getpid>;
     
+    arr[14] = &functionBinding<sys_process_is_spu_lock_line_reservation_address>;
+    
     arr[22] = &functionBinding<sys_process_exit2>;
     
     arr[25] = &functionBinding<sys_process_get_sdk_version>;

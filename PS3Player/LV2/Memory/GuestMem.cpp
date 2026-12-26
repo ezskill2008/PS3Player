@@ -315,6 +315,13 @@ GuestMem::IsCommitted(void* addr, uint32_t size) const {
 	return IsCommitted(ToGuest(addr), size);
 }
 
+bool
+GuestMem::IsSpuReservationAddress(
+	uint32_t address, 
+	uint64_t flags) const {
+	return IsCommitted(address, 128) && (address & 0x7F) == 0;
+}
+
 std::string
 GuestMem::ReadString(uint32_t addr) const {
 	std::string out{};

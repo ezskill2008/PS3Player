@@ -98,6 +98,10 @@ public:
 		void* addr,
 		uint32_t size) const;
 
+	bool IsSpuReservationAddress(
+		uint32_t address,
+		uint64_t flags) const;
+
 	inline uint8_t* Base() const { return mBase; }
 
 	uint8_t  Read8(uint32_t addr) const { return load<uint8_t>(addr); }

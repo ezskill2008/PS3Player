@@ -7,6 +7,11 @@ typedef uint32_t sys_pid_t;
 sys_pid_t sys_process_getpid(
 	PPUThread& thread);
 
+int sys_process_is_spu_lock_line_reservation_address(
+	PPUThread& thread,
+	void* addr, 
+	uint64_t flags);
+
 void sys_process_exit2(
 	PPUThread& thread,
 	int error_code);
