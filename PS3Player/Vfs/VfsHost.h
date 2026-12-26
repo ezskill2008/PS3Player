@@ -22,17 +22,17 @@ class HostFs final : public IFileSystem {
 public:
 	HostFs(const std::wstring& root, bool writable);
 
-	CellErr Open(
+	int Open(
 		const char* guestPath,
 		uint32_t openFlags,
 		std::unique_ptr<IFile>& outFile) override;
 
 	bool Stat(const std::string& path, VfsStat& out) override;
 	bool ReadDir(const std::string& path, std::vector<std::string>& out) override;
-	CellErr Mkdir(const char* path, uint32_t mode) override;
-	CellErr Rmdir(const char* path) override;
-	CellErr Unlink(const char* path) override;
-	CellErr Rename(const char* from, const char* to) override;
+	int Mkdir(const char* path, uint32_t mode) override;
+	int Rmdir(const char* path) override;
+	int Unlink(const char* path) override;
+	int Rename(const char* from, const char* to) override;
 
 	bool IsWritable() const override { return mWritable; }
 

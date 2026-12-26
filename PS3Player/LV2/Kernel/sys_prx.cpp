@@ -2,7 +2,8 @@
 #include <PS3Player/Emu/Process.h>
 
 int
-prxStatusToCellErr(PrxStatus status) {
+prxStatusToCellErr
+(PrxStatus status) {
 	switch (status) {
 	case PrxStatus::Success:			return CELL_OK;
 	case PrxStatus::InvalidModule:		return CELL_ESRCH;

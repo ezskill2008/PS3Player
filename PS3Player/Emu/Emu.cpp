@@ -93,6 +93,8 @@ Emulator::Run() {
 		}
 	}
 
+	PPUDump(mProcess->mPPU);
+
 	printf("\nEMU: Process exited with code %u\n", mProcess->mPPU.exitCode);
 }
 

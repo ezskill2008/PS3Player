@@ -33,7 +33,7 @@ class IFileSystem {
 public:
 	virtual ~IFileSystem() = default;
 
-	virtual CellErr Open(
+	virtual int Open(
 		const char* guestPath,
 		uint32_t openFlags,
 		std::unique_ptr<IFile>& outFile) = 0;
@@ -46,16 +46,16 @@ public:
 		const std::string& path, 
 		std::vector<std::string>& out) = 0;
 	
-	virtual CellErr Mkdir(
+	virtual int Mkdir(
 		const char* path, uint32_t mode) = 0;
 
-	virtual CellErr Rmdir(
+	virtual int Rmdir(
 		const char* path) = 0;
 
-	virtual CellErr Unlink(
+	virtual int Unlink(
 		const char* path) = 0;
 
-	virtual CellErr Rename(
+	virtual int Rename(
 		const char* from, 
 		const char* to) = 0;
 
@@ -66,27 +66,27 @@ class Vfs {
 public:
 	bool Mount(std::string prefix, std::unique_ptr<IFileSystem> fs);
 
-	CellErr Open(
+	int Open(
 		const char* guestPath,
 		uint32_t openFlags,
 		std::unique_ptr<IFile>& outFile);
 
-	CellErr Stat(
+	int Stat(
 		const char* guestPath, VfsStat& out);
 	
-	CellErr ReadDir(
+	int ReadDir(
 		const char* guestPath, std::vector<std::string>& out);
 	
-	CellErr Mkdir(
+	int Mkdir(
 		const char* guestPath, uint32_t mode);
 	
-	CellErr Rmdir(
+	int Rmdir(
 		const char* guestPath);
 	
-	CellErr Unlink(
+	int Unlink(
 		const char* guestPath);
 	
-	CellErr Rename(
+	int Rename(
 		const char* from, 
 		const char* to);
 

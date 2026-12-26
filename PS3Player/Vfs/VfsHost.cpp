@@ -35,7 +35,7 @@ WideToUtf8(const std::wstring& s, std::string& out) {
 		s.data(), static_cast<int>(s.size()), out.data(), n, nullptr, nullptr) == n;
 }
 
-static CellErr
+static int
 MapWin32Error(DWORD err) {
 	switch (err) {
 	case ERROR_FILE_NOT_FOUND:
@@ -167,7 +167,7 @@ HostFs::ToHostPath(const std::string& rel, std::wstring& out) const {
 	return true;
 }
 
-CellErr
+int
 HostFs::Open(
 	const char* guestPath,
 	uint32_t openFlags,
@@ -268,7 +268,7 @@ HostFs::ReadDir(const std::string& path, std::vector<std::string>& out) {
 	return true;
 }
 
-CellErr
+int
 HostFs::Mkdir(const char* path, uint32_t mode) {
 	(void)mode;   // Windows has no POSIX modes
 	if (!path) return CELL_EINVAL;
@@ -284,7 +284,7 @@ HostFs::Mkdir(const char* path, uint32_t mode) {
 	return CELL_OK;
 }
 
-CellErr
+int
 HostFs::Rmdir(const char* path) {
 	if (!path) return CELL_EINVAL;
 	if (!mWritable) return CELL_EROFS;
@@ -299,7 +299,7 @@ HostFs::Rmdir(const char* path) {
 	return CELL_OK;
 }
 
-CellErr
+int
 HostFs::Unlink(const char* path) {
 	if (!path) return CELL_EINVAL;
 	if (!mWritable) return CELL_EROFS;
@@ -319,7 +319,7 @@ HostFs::Unlink(const char* path) {
 	return CELL_OK;
 }
 
-CellErr
+int
 HostFs::Rename(const char* from, const char* to) {
 	if (!from || !to) return CELL_EINVAL;
 	if (!mWritable) return CELL_EROFS;

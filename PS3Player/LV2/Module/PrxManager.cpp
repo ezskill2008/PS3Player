@@ -243,6 +243,12 @@ PRXManager::CallHle(
 
 	if (!stub.function) {
 		printf("Unimplemented import: %s 0x%08X %s\n", stub.library.c_str(), stub.nid, GetNidName(stub.nid).c_str());
+
+		printf("Params:\n");
+		printf("p0: %016llX  p1: %016llX  p2: %016llX  p3: %016llX\n", thread.reg.gpr[3], thread.reg.gpr[4], thread.reg.gpr[5], thread.reg.gpr[6]);
+		printf("p4: %016llX  p5: %016llX  p6: %016llX  p7: %016llX\n", thread.reg.gpr[7], thread.reg.gpr[8], thread.reg.gpr[9], thread.reg.gpr[10]);
+		printf("\n");
+
 		return false;
 	}
 

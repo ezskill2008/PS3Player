@@ -77,7 +77,7 @@ Vfs::Mount(std::string prefix, std::unique_ptr<IFileSystem> fs) {
     return true;
 }
 
-CellErr
+int
 Vfs::Open(
     const char* guestPath,
     uint32_t openFlags,
@@ -92,7 +92,7 @@ Vfs::Open(
     return fs->Open(rel.c_str(), openFlags, outFile);
 }
 
-CellErr
+int
 Vfs::Stat(const char* guestPath, VfsStat& out) {
     if (!guestPath) return CELL_EINVAL;
 
@@ -103,7 +103,7 @@ Vfs::Stat(const char* guestPath, VfsStat& out) {
     return fs->Stat(rel, out) ? CELL_OK : CELL_ENOENT;
 }
 
-CellErr
+int
 Vfs::ReadDir(const char* guestPath, std::vector<std::string>& out) {
     out.clear();
     if (!guestPath) return CELL_EINVAL;
@@ -115,7 +115,7 @@ Vfs::ReadDir(const char* guestPath, std::vector<std::string>& out) {
     return fs->ReadDir(rel, out) ? CELL_OK : CELL_ENOENT;
 }
 
-CellErr
+int
 Vfs::Mkdir(const char* guestPath, uint32_t mode) {
     if (!guestPath) return CELL_EINVAL;
 
@@ -127,7 +127,7 @@ Vfs::Mkdir(const char* guestPath, uint32_t mode) {
     return fs->Mkdir(rel.c_str(), mode);
 }
 
-CellErr
+int
 Vfs::Rmdir(const char* guestPath) {
     if (!guestPath) return CELL_EINVAL;
 
@@ -139,7 +139,7 @@ Vfs::Rmdir(const char* guestPath) {
     return fs->Rmdir(rel.c_str());
 }
 
-CellErr
+int
 Vfs::Unlink(const char* guestPath) {
     if (!guestPath) return CELL_EINVAL;
 
@@ -151,7 +151,7 @@ Vfs::Unlink(const char* guestPath) {
     return fs->Unlink(rel.c_str());
 }
 
-CellErr
+int
 Vfs::Rename(const char* from, const char* to) {
     if (!from || !to) return CELL_EINVAL;
 

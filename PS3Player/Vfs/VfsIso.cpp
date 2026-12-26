@@ -57,7 +57,7 @@ IsoFs::ToIsoPath(const std::string& rel) const {
 	return mRoot + rel;
 }
 
-CellErr
+int
 IsoFs::Open(
 	const char* guestPath,
 	uint32_t openFlags,

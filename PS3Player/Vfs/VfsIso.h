@@ -28,17 +28,17 @@ public:
 		: mDisk{ disk }, mRoot{ std::move(root) } {
 	}
 
-	CellErr Open(
+	int Open(
 		const char* guestPath,
 		uint32_t openFlags,
 		std::unique_ptr<IFile>& outFile) override;
 
 	bool Stat(const std::string& path, VfsStat& out) override;
 	bool ReadDir(const std::string& path, std::vector<std::string>& out) override;
-	CellErr Mkdir(const char*, uint32_t) override { return CELL_EROFS; }
-	CellErr Rmdir(const char*) override { return CELL_EROFS; }
-	CellErr Unlink(const char*) override { return CELL_EROFS; }
-	CellErr Rename(const char*, const char*) override { return CELL_EROFS; }
+	int Mkdir(const char*, uint32_t) override { return CELL_EROFS; }
+	int Rmdir(const char*) override { return CELL_EROFS; }
+	int Unlink(const char*) override { return CELL_EROFS; }
+	int Rename(const char*, const char*) override { return CELL_EROFS; }
 
 	bool IsWritable() const override { return false; }
 

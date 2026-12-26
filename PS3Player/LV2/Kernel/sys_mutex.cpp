@@ -292,7 +292,7 @@ getMutex(sys_mutex_t id) {
 
 // mutex.lock must be held. Takes a free mutex or handles a relock by the owner.
 // Returns CELL_EBUSY if another thread owns it.
-static CellErr
+static int
 tryAcquire(Mutex& mutex, uint32_t threadId) {
 	if (mutex.count == 0) {
 		mutex.owner = threadId;
@@ -411,7 +411,7 @@ sys_mutex_lock(
 
 	if (mutex->destroyed) return CELL_ESRCH;
 
-	const CellErr result{ tryAcquire(*mutex, thread.threadId) };
+	const int result{ tryAcquire(*mutex, thread.threadId) };
 	if (result != CELL_EBUSY) return result;
 
 	mutex->waiters.push_back(&waiter);
