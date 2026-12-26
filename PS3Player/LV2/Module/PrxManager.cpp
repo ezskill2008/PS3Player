@@ -239,7 +239,7 @@ PRXManager::CallHle(
 		return false;
 
 	const HLEStub& stub{ mHLEStubs[index] };
-	printf("%s()\n", GetNidName(stub.nid).c_str());
+	//printf("%s()\n", GetNidName(stub.nid).c_str());
 
 	if (!stub.function) {
 		printf("Unimplemented import: %s 0x%08X %s\n", stub.library.c_str(), stub.nid, GetNidName(stub.nid).c_str());

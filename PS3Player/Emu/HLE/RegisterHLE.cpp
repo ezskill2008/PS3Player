@@ -4,7 +4,7 @@
 
 int
 cellSysutilCheckCallback(PPUThread& ppu) {
-	printf("DEST HIT!\n");
+	printf("TEST HIT!\n");
 
 	return CELL_OK;
 }
