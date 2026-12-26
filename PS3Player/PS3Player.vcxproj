@@ -150,6 +150,7 @@
     <ClCompile Include="DissAsm\DissAsm.cpp" />
     <ClCompile Include="DissAsm\PrxDump.cpp" />
     <ClCompile Include="Emu\Emu.cpp" />
+    <ClCompile Include="Emu\HLE\RegisterHLE.cpp" />
     <ClCompile Include="Emu\Module\Nid.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
     <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
@@ -172,6 +173,7 @@
     <ClCompile Include="LV2\Kernel\sys_tty.cpp" />
     <ClCompile Include="LV2\Memory\GuestMem.cpp" />
     <ClCompile Include="LV2\Module\PrxManager.cpp" />
+    <ClCompile Include="Prx\libsysutil\Src\SysUtil.cpp" />
     <ClCompile Include="Vfs\Vfs.cpp" />
     <ClCompile Include="Vfs\VfsHost.cpp" />
     <ClCompile Include="Vfs\VfsIso.cpp" />
@@ -181,6 +183,8 @@
     <ClInclude Include="DissAsm\DissAsm.h" />
     <ClInclude Include="DissAsm\PrxDump.h" />
     <ClInclude Include="Emu\Emu.h" />
+    <ClInclude Include="Emu\FuncWrapper.h" />
+    <ClInclude Include="Emu\HLE\RegisterHLE.h" />
     <ClInclude Include="Emu\Module\Nid.h" />
     <ClInclude Include="LV2\Kernel\sys_event.h" />
     <ClInclude Include="LV2\Kernel\sys_ss.h" />
@@ -207,6 +211,7 @@
     <ClInclude Include="LV2\Kernel\sys_timer.h" />
     <ClInclude Include="LV2\Kernel\sys_tty.h" />
     <ClInclude Include="LV2\Memory\GuestMem.h" />
+    <ClInclude Include="Prx\libsysutil\Include\SysUtil.h" />
     <ClInclude Include="Vfs\Vfs.h" />
     <ClInclude Include="Vfs\VfsHost.h" />
     <ClInclude Include="Vfs\VfsIso.h" />

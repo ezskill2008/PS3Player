@@ -1,6 +1,7 @@
 #pragma once
 #include <PS3Player/LV2/Module/ElfLoader.h>
 #include <PS3Player/LV2/Module/StubAllocator.h>
+#include <PS3Player/Emu/FuncWrapper.h>
 #include <PS3Player/Emu/PPU/PPU.h>
 
 #include <span>
@@ -11,8 +12,6 @@ using Nid = uint32_t;
 
 constexpr ModuleId kInvalidModule{ 0 };
 constexpr LibraryId kInvalidLibrary{ 0 };
-
-using HLEFunction = bool(*)(PPUThread&);
 
 enum class PrxStatus : uint32_t {
 	Success,
@@ -113,7 +112,7 @@ struct ExportFunction {
 	FunctionType	type{ FunctionType::Guest };
 	union {
 		addr_t		address;
-		HLEFunction	hle;
+		PPUWrapFunc	hle;
 	};
 };
 
@@ -127,7 +126,7 @@ struct ImportFunction {
 	FunctionType	type{ FunctionType::Guest };
 	union {
 		addr_t		address;
-		HLEFunction	hle;
+		PPUWrapFunc	hle;
 	};
 };
 
@@ -155,13 +154,13 @@ struct LibraryImport {
 
 struct HLEExport {
 	Nid				id{};
-	HLEFunction		function{};
+	PPUWrapFunc		function{};
 };
 
 struct HLEStub {
 	std::string		library;
 	Nid				nid{};
-	HLEFunction		function{};
+	PPUWrapFunc		function{};
 };
 
 struct HLELibrary {
@@ -397,7 +396,7 @@ private:
 	bool bindStub(
 		const std::string& library,
 		ImportFunction& function,
-		HLEFunction hle);
+		PPUWrapFunc hle);
 
 	PrxStatus patchImportStub(
 		const ImportFunction& import,

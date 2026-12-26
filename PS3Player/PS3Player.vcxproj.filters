@@ -105,6 +105,12 @@
     <ClCompile Include="Emu\Module\Nid.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Prx\libsysutil\Src\SysUtil.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Emu\HLE\RegisterHLE.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DissAsm\PrxDump.h">
@@ -204,6 +210,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\Module\Nid.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Prx\libsysutil\Include\SysUtil.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\FuncWrapper.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\HLE\RegisterHLE.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

@@ -1,14 +1,11 @@
 #include <PS3Player/Emu/Process.h>
-#include <PS3Player/LV2/Kernel/sys_process.h>
-#include <libPs3Core/Include/Crypt/DecryptSelf.h>
+#include <PS3Player/Emu/HLE/RegisterHLE.h>
 #include <PS3Player/DissAsm/DissAsm.h>
-#include <filesystem>
+#include <PS3Player/LV2/Kernel/sys_process.h>
 
-static bool
-cellSysutilCheckCallback(PPUThread& ppu) {
-	ppu.reg.gpr[3] = CELL_OK;
-	return true;
-}
+#include <libPs3Core/Include/Crypt/DecryptSelf.h>
+
+#include <filesystem>
 
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
@@ -26,11 +23,7 @@ Process::Init() {
 
 	if (!mPrx.Init()) return false;
 
-	const HLELibrary sysutil{ "cellSysutil", 0, 0,{
-		{ 0x189A74DA, cellSysutilCheckCallback },
-	} };
-
-	return mPrx.RegisterHLELibrary(sysutil) == PrxStatus::Success;
+	return RegisterHLELibs(mPrx);
 }
 
 bool
@@ -169,6 +162,11 @@ Process::StartModules() {
 	// r1, r3 (argc), r4 (argv) and r5 (envp) are already set by LoadExecutable
 	mPPU.reg.pc = opd.entryPc;
 	mPPU.reg.gpr[2] = opd.toc;
+	mPPU.threadId = 0x01000000;                            // any nonzero id
+	mPPU.reg.gpr[7] = mPPU.threadId;
+	mPPU.reg.gpr[8] = mTlsTemplate.guestAddr.guestAddr;
+	mPPU.reg.gpr[9] = mTlsTemplate.fileSize;
+	mPPU.reg.gpr[10] = mTlsTemplate.memorySize;
 	mPPU.reg.gpr[11] = mEntryOpd;
 	mPPU.reg.gpr[12] = mProcParams.mallocPageSize ? mProcParams.mallocPageSize : 0x100000;
 

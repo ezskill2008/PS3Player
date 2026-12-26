@@ -1,5 +1,6 @@
 #include <PS3Player/LV2/Module/PrxManager.h>
 #include <PS3Player/Emu/Module/Elf.h>
+#include <PS3Player/Emu/Module/Nid.h>
 #include <PS3Player/Emu/Process.h>
 
 #include <libPs3Core/Include/IO/StreamReader.h>
@@ -238,13 +239,16 @@ PRXManager::CallHle(
 		return false;
 
 	const HLEStub& stub{ mHLEStubs[index] };
+	printf("%s()\n", GetNidName(stub.nid).c_str());
 
 	if (!stub.function) {
-		printf("Unimplemented import: %s 0x%08X\n", stub.library.c_str(), stub.nid);
+		printf("Unimplemented import: %s 0x%08X %s\n", stub.library.c_str(), stub.nid, GetNidName(stub.nid).c_str());
 		return false;
 	}
 
-	return stub.function(thread);
+	stub.function(thread);
+
+	return true;
 }
 
 LoadResult
@@ -1714,7 +1718,7 @@ bool
 PRXManager::bindStub(
 	const std::string& library,
 	ImportFunction& function,
-	HLEFunction hle) {
+	PPUWrapFunc hle) {
 	if (!function.opd) {
 		const uint32_t opd{ mStubAlloc.Allocate(kStubSize, kStubSize) };
 
