@@ -5,16 +5,15 @@ SpuLocalStorage::SpuLocalStorage() {
 }
 
 SpuLocalStorage::~SpuLocalStorage() {
-	mMemory.release();
 }
 
 Vr
 SpuLocalStorage::Read128(
 	uint32_t addr) const {
-	if (!ValidateAccess(addr)) return {};
+	if (!ValidateAccess()) return {};
 	
 	Vr value{};
-	memcpy(&value.b[0], mMemory.get() + (addr & kLocalStorageMask), 16);
+	memcpy(&value.b[0], mMemory.get() + (addr & 0x3FFF0), 16);
 	
 	return value;
 }
@@ -23,7 +22,7 @@ void
 SpuLocalStorage::Write128(
 	uint32_t addr, 
 	const Vr& value) const {
-	if (!ValidateAccess(addr)) return;
+	if (!ValidateAccess()) return;
 
-	memcpy(mMemory.get() + (addr & kLocalStorageMask), &value.b[0], 16);
+	memcpy(mMemory.get() + (addr & 0x3FFF0), &value.b[0], 16);
 }

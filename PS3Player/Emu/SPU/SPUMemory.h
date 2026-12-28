@@ -23,15 +23,13 @@ public:
 	}
 
 private:
-	inline bool ValidateAccess(uint32_t addr) const {
+	inline bool ValidateAccess() const {
 		if (!mMemory.get()) {
 			printf("SPU LocalStorage: No memory!\n");
 			return false;
 		}
-		if ((addr & 0x7F) != 0) {
-			printf("SPU LocalStorage: Access not aligned!\n");
-			return false;
-		}
+
+		return true;
 	}
 
 	std::unique_ptr<uint8_t[]>	mMemory{};

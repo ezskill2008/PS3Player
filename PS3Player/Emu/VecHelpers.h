@@ -1,5 +1,7 @@
 #pragma once
-#include <PS3Player/Emu/PPU/PPU.h>
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
 
 struct alignas(16) Vr {
 	uint8_t b[16]{};
@@ -42,7 +44,7 @@ binary(Reg& d, Reg a, Reg b, F f) {
 template<typename T, typename Reg, typename F>
 void
 ternary(Reg& d, Reg a, Reg b, Reg c, F f) {
-	for (int i{ 0 }; i < kCount<T>; ++i)
+	for (int i{ 0 }; i < kCount<T, Reg>; ++i)
 		set<T>(d, i, static_cast<T>(f(get<T>(a, i), get<T>(b, i), get<T>(c, i))));
 }
 }
