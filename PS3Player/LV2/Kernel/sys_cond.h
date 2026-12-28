@@ -38,3 +38,40 @@ int sys_cond_signal_to(
 	PPUThread& thread,
 	sys_cond_t cond_id,
 	uint32_t thread_id);
+
+typedef uint32_t sys_lwcond_pseudo_id_t;
+
+typedef struct sys_lwcond_t {
+    be<uint32_t> lwmutex;
+    be<uint32_t> lwcond_queue;
+} sys_lwcond_t;
+
+int _sys_lwcond_create(
+    PPUThread& thread,
+    be<sys_lwcond_pseudo_id_t>* lwcond,
+    sys_lwmutex_pseudo_id_t lwmutex,
+    sys_lwcond_t* control,
+    uint64_t name);
+
+int _sys_lwcond_destroy(
+    PPUThread& thread,
+    sys_lwcond_pseudo_id_t lwcond);
+
+int _sys_lwcond_queue_wait(
+    PPUThread& thread,
+    sys_lwcond_pseudo_id_t lwcond,
+    sys_lwmutex_pseudo_id_t lwmutex,
+    uint64_t timeout);
+
+int _sys_lwcond_signal(
+    PPUThread& thread,
+    sys_lwcond_pseudo_id_t lwcond,
+    sys_lwmutex_pseudo_id_t lwmutex,
+    uint64_t thread_id,
+    uint32_t mode);
+
+int _sys_lwcond_signal_all(
+    PPUThread& thread,
+    sys_lwcond_pseudo_id_t lwcond,
+    sys_lwmutex_pseudo_id_t lwmutex,
+    uint32_t mode);

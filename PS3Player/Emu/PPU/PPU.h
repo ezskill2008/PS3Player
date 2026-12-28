@@ -1,6 +1,6 @@
 #pragma once
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
-#include <PS3Player/LV2/Memory/GuestMem.h>
+#include <PS3Player/LV2/Kernel.h>
 #include <PS3Player/LV2/Kernel/SysTypes.h>
 #include <PS3Player/Emu/VecHelpers.h>
 
@@ -34,11 +34,16 @@ struct PPURegisters {
 typedef struct PPUThread {
 	constexpr static uint32_t kTraceSize{ 32 };
 
+	explicit PPUThread(Kernel& k) 
+		: kernel(k), mem(k.mMemory.GetMemory()) {}
+
 	PPURegisters	reg{};
 	InstField		inst{};
 	InstData		instData{};
 	Process*		process{};
 	GuestMem*		guestMem{};
+	Kernel&			kernel;
+	GuestMem&		mem;
 	uint64_t		operands[5]{};
 	uint32_t		cia{ 0 };
 	uint32_t		threadId{};

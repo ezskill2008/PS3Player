@@ -55,8 +55,12 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[108] = &functionBinding<sys_cond_signal>;
     arr[109] = &functionBinding<sys_cond_signal_all>;
     arr[110] = &functionBinding<sys_cond_signal_to>;
-    
+    arr[111] = &functionBinding<_sys_lwcond_create>;
+    arr[112] = &functionBinding<_sys_lwcond_destroy>;
+    arr[113] = &functionBinding<_sys_lwcond_queue_wait>;
     arr[114] = &functionBinding<sys_semaphore_get_value>;
+    arr[115] = &functionBinding<_sys_lwcond_signal>;
+    arr[116] = &functionBinding<_sys_lwcond_signal_all>;
     
     arr[128] = &functionBinding<sys_event_queue_create>;
     
@@ -103,6 +107,14 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[871] = &functionBinding<sys_ss_access_control_engine>;
     
     arr[988] = &functionBinding<sys_dbg_ppu_exception_handler>;
+
+    /////////////////////// FINAL //////////////////////////////////
+    arr[324] = &functionBinding<sys_memory_container_create>;
+    arr[325] = &functionBinding<sys_memory_container_destroy>;
+    
+    arr[341] = &functionBinding<sys_memory_container_create>;
+    arr[342] = &functionBinding<sys_memory_container_destroy>;
+    arr[343] = &functionBinding<sys_memory_container_get_size>;
 
     return arr;
 }

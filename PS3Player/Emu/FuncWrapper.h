@@ -81,6 +81,7 @@ void invokeFunction(
         std::index_sequence_for<Args...>{});
 }
 
+//TODO: Print function when called?
 template<auto Function>
 void functionBinding(PPUThread& thread) {
     invokeFunction(thread, Function);

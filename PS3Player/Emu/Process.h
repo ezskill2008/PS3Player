@@ -16,7 +16,7 @@ public:
 	constexpr static uint32_t kPrxBase{ 0x10001000 };
 	constexpr static uint32_t kHostReturnAddr{ 0xFFFFFFF0 };
 
-	explicit Process(Emulator& emu) : mEmu(emu) {}
+	explicit Process(Emulator& emu) : mEmu(emu), mPPU(emu.mKernel) {}
 
 	~Process();
 

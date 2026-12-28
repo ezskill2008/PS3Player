@@ -36,5 +36,6 @@ public:
 	KeyStorage					mKeyStorage{};
 	FirmwareVersion				mFirmwareVersion{};
 	IsoDisk						mLoadedDisk{};
+	Kernel						mKernel{};
 	Vfs							mVfs{};
 };

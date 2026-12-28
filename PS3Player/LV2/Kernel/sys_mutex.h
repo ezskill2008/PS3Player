@@ -1,6 +1,8 @@
 #pragma once
 #include <PS3Player/LV2/Kernel/SysTypes.h>
 
+#include <deque>
+
 #define SYS_LWMUTEX_ATTR_PROTOCOL		0x0002
 #define SYS_LWMUTEX_ATTR_RECURSIVE		0x0010
 
@@ -92,6 +94,26 @@ UNTESTED("Not yet hit during testing.")
 int sys_mutex_unlock(
     PPUThread& thread,
     sys_mutex_t mutex_id);
+
+struct LwWaiter {
+    std::condition_variable cv{};
+    uint32_t threadId{ 0 };
+    int32_t priority{ 0 };
+    int32_t result{ CELL_OK };
+    bool woken{ false };
+};
+
+struct LwMutexQueue {
+    std::mutex				lock;
+    std::deque<LwWaiter*>	waiters;
+    uint32_t				protocol{ 0 };	// 1 FIFO, 2 priority, 3 retry
+    bool					signaled{ false };
+    bool					destroyed{ false };
+    uint64_t				name{ 0 };
+    uint32_t				controlAddr{ 0 };
+};
+
+std::shared_ptr<LwMutexQueue> getLwMutexQueue(sys_lwmutex_pseudo_id_t id);
 
 // Also returns the mutex protocol, which decides the wake order of the cond.
 bool attachConditionVariable(

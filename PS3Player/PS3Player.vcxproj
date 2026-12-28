@@ -171,6 +171,7 @@
     <ClCompile Include="Emu\Process.cpp" />
     <ClCompile Include="LV2\Kernel\sys_spu.cpp" />
     <ClCompile Include="LV2\Kernel\sys_ss.cpp" />
+    <ClCompile Include="LV2\Memory\MemoryManager.cpp" />
     <ClCompile Include="LV2\Module\ElfLoader.cpp" />
     <ClCompile Include="LV2\Kernel\sys_prx.cpp" />
     <ClCompile Include="LV2\Kernel\sys_timer.cpp" />
@@ -194,9 +195,12 @@
     <ClInclude Include="Emu\VecHelpers.h" />
     <ClInclude Include="Emu\HLE\RegisterHLE.h" />
     <ClInclude Include="Emu\Module\Nid.h" />
+    <ClInclude Include="LV2\Kernel.h" />
+    <ClInclude Include="LV2\KernelTypes.h" />
     <ClInclude Include="LV2\Kernel\sys_event.h" />
     <ClInclude Include="LV2\Kernel\sys_spu.h" />
     <ClInclude Include="LV2\Kernel\sys_ss.h" />
+    <ClInclude Include="LV2\Memory\MemoryManager.h" />
     <ClInclude Include="LV2\Module\ElfLoader.h" />
     <ClInclude Include="Emu\Tls.h" />
     <ClInclude Include="LV2\Kernel\SysTypes.h" />

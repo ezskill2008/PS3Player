@@ -396,32 +396,59 @@ sys_memory_free(
     return CELL_OK;
 }
 
+/////////////////////// FINAL //////////////////////////////////
+
+int
+sys_memory_container_create(
+    PPUThread& thread, 
+    be<sys_memory_container_t>* cid, 
+    size_t yield_size) {
+    if (!thread.mem.IsCommitted(cid, sizeof(sys_memory_container_t))) return CELL_EACCES;
+    
+    sys_memory_container_t id{};
+
+    const int r{ thread.kernel.mMemory.MemContainerCreate(&id, yield_size) };
+
+    if (r == CELL_OK) {
+        *cid = id;
+    }
+
+    return r;
+}
+
+int
+sys_memory_container_destroy(
+    PPUThread& thread, 
+    sys_memory_container_t cid) {
+    return thread.kernel.mMemory.MemContainerDestroy(cid);
+}
+
+int
+sys_memory_container_get_size(
+    PPUThread& thread, 
+    sys_memory_info_t* mem_info, 
+    sys_memory_container_t cid) {
+    if (!thread.mem.IsCommitted(mem_info, sizeof(sys_memory_info_t))) return CELL_EACCES;
+
+    auto& container{ thread.kernel.mMemory.GetMemContainer(cid) };
+    if (!container.get()) return CELL_ESRCH;
+
+    mem_info->total_user_memory = static_cast<uint32_t>(container->totalSize);
+    mem_info->available_user_memory = static_cast<uint32_t>(container->Available());
+
+    return CELL_OK;
+}
 
 int
 sys_memory_get_user_memory_size(
     PPUThread& thread,
     sys_memory_info_t* mem_info) {
+    if (!thread.mem.IsCommitted(mem_info, sizeof(sys_memory_info_t))) return CELL_EACCES;
 
-    GuestMem& mem{ *thread.guestMem };
+    auto& container{ thread.kernel.mMemory.GetDefaultContainer() };
 
-    if (!mem.IsCommitted(mem_info, sizeof(sys_memory_info_t)))
-        return CELL_EFAULT;
-
-    constexpr uint32_t kTotal{ 0x0D500000 };
-
-    uint32_t used{};
-
-    {
-        std::lock_guard lock{ gMutex };
-
-        for (const auto& [addr, alloc] : gMemAllocations)
-            used += alloc.size;
-    }
-
-    mem_info->total_user_memory = kTotal;
-
-    mem_info->available_user_memory =
-        kTotal > used ? kTotal - used : 0;
+    mem_info->total_user_memory = static_cast<uint32_t>(container.totalSize);
+    mem_info->available_user_memory = static_cast<uint32_t>(container.Available());
 
     return CELL_OK;
 }

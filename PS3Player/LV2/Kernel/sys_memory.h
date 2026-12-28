@@ -1,5 +1,6 @@
 #pragma once
 #include <PS3Player/LV2/Kernel/SysTypes.h>
+#include <PS3Player/LV2/Memory/MemoryManager.h>
 
 #define SYS_MEMORY_PAGE_SIZE_64K	0x200
 #define SYS_MEMORY_PAGE_SIZE_1M		0x400
@@ -54,6 +55,22 @@ int sys_memory_allocate(
 int sys_memory_free(
 	PPUThread& thread,
 	void* start_addr);
+
+/////////////////////// FINAL //////////////////////////////////
+
+int sys_memory_container_create(
+	PPUThread& thread,
+	be<sys_memory_container_t>* cid,
+	size_t yield_size);
+
+int sys_memory_container_destroy(
+	PPUThread& thread,
+	sys_memory_container_t cid);
+
+int sys_memory_container_get_size(
+	PPUThread& thread,
+	sys_memory_info_t* mem_info, 
+	sys_memory_container_t cid);
 
 int sys_memory_get_user_memory_size(
 	PPUThread& thread,

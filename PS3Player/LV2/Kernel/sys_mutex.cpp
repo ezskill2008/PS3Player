@@ -3,25 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <memory>
-
-struct LwWaiter {
-	std::condition_variable	cv;
-	uint32_t				threadId{ 0 };
-	int32_t					priority{ 0 };
-	bool					woken{ false };
-};
-
-struct LwMutexQueue {
-	std::mutex				lock;
-	std::deque<LwWaiter*>	waiters;
-	uint32_t				protocol{ 0 };	// 1 FIFO, 2 priority, 3 retry
-	bool					signaled{ false };
-	bool					destroyed{ false };
-	uint64_t				name{ 0 };
-	uint32_t				controlAddr{ 0 };
-};
 
 std::mutex													lwLock{};
 std::unordered_map<uint32_t, std::shared_ptr<LwMutexQueue>>	lwQueues{};
