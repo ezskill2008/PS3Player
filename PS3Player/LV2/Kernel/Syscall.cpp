@@ -8,6 +8,8 @@
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <PS3Player/LV2/Kernel/sys_prx.h>
+#include <PS3Player/LV2/Kernel/sys_semaphore.h>
+#include <PS3Player/LV2/Kernel/sys_spu.h>
 #include <PS3Player/LV2/Kernel/sys_ss.h>
 #include <PS3Player/LV2/Kernel/sys_timer.h>
 #include <PS3Player/LV2/Kernel/sys_tty.h>
@@ -32,6 +34,11 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     
     arr[82] = &functionBinding<sys_event_flag_create>;
     
+    arr[90] = &functionBinding<sys_semaphore_create>;
+    arr[91] = &functionBinding<sys_semaphore_destroy>;
+    arr[92] = &functionBinding<sys_semaphore_wait>;
+    arr[93] = &functionBinding<sys_semaphore_trywait>;
+    arr[94] = &functionBinding<sys_semaphore_post>;
     arr[95] = &functionBinding<_sys_lwmutex_create>;
     arr[96] = &functionBinding<_sys_lwmutex_destroy>;
     arr[97] = &functionBinding<_sys_lwmutex_lock>;
@@ -47,6 +54,9 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[107] = &functionBinding<sys_cond_wait>;
     arr[108] = &functionBinding<sys_cond_signal>;
     arr[109] = &functionBinding<sys_cond_signal_all>;
+    arr[110] = &functionBinding<sys_cond_signal_to>;
+    
+    arr[114] = &functionBinding<sys_semaphore_get_value>;
     
     arr[128] = &functionBinding<sys_event_queue_create>;
     
@@ -56,6 +66,10 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[145] = &functionBinding<sys_time_get_current_time>;
     
     arr[147] = &functionBinding<sys_time_get_timebase_frequency>;
+    
+    arr[170] = &functionBinding<sys_spu_thread_group_create>;
+    
+    arr[172] = &functionBinding<sys_spu_thread_initialize>;
 
     arr[330] = &functionBinding<sys_mmapper_allocate_address>;
     
@@ -84,6 +98,8 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     
     arr[486] = &functionBinding<sys_prx_register_library>;
     
+    arr[494] = &functionBinding<sys_prx_get_module_list>;
+
     arr[871] = &functionBinding<sys_ss_access_control_engine>;
     
     arr[988] = &functionBinding<sys_dbg_ppu_exception_handler>;

@@ -321,6 +321,8 @@ public:
 	PrxStatus UnregisterHLELibrary(
 		const std::string& name);
 
+	ModuleId LoadHleModule(const std::string& name);
+
 	// -------------------------------------------------------------------------
 	// Linking
 	// -------------------------------------------------------------------------

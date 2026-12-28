@@ -153,6 +153,7 @@
     <ClCompile Include="Emu\HLE\RegisterHLE.cpp" />
     <ClCompile Include="Emu\Module\Nid.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_semaphore.cpp" />
     <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
     <ClCompile Include="LV2\Kernel\sys_event.cpp" />
     <ClCompile Include="LV2\Kernel\sys_memory.cpp" />
@@ -166,6 +167,7 @@
     <ClCompile Include="Emu\PPU\PPUFpu.cpp" />
     <ClCompile Include="Emu\PPU\PPUInstructions.cpp" />
     <ClCompile Include="Emu\Process.cpp" />
+    <ClCompile Include="LV2\Kernel\sys_spu.cpp" />
     <ClCompile Include="LV2\Kernel\sys_ss.cpp" />
     <ClCompile Include="LV2\Module\ElfLoader.cpp" />
     <ClCompile Include="LV2\Kernel\sys_prx.cpp" />
@@ -173,7 +175,7 @@
     <ClCompile Include="LV2\Kernel\sys_tty.cpp" />
     <ClCompile Include="LV2\Memory\GuestMem.cpp" />
     <ClCompile Include="LV2\Module\PrxManager.cpp" />
-    <ClCompile Include="Prx\libsysutil\Src\SysUtil.cpp" />
+    <ClCompile Include="Prx\libsysutil.cpp" />
     <ClCompile Include="Vfs\Vfs.cpp" />
     <ClCompile Include="Vfs\VfsHost.cpp" />
     <ClCompile Include="Vfs\VfsIso.cpp" />
@@ -184,14 +186,17 @@
     <ClInclude Include="DissAsm\PrxDump.h" />
     <ClInclude Include="Emu\Emu.h" />
     <ClInclude Include="Emu\FuncWrapper.h" />
+    <ClInclude Include="Emu\VecHelpers.h" />
     <ClInclude Include="Emu\HLE\RegisterHLE.h" />
     <ClInclude Include="Emu\Module\Nid.h" />
     <ClInclude Include="LV2\Kernel\sys_event.h" />
+    <ClInclude Include="LV2\Kernel\sys_spu.h" />
     <ClInclude Include="LV2\Kernel\sys_ss.h" />
     <ClInclude Include="LV2\Module\ElfLoader.h" />
     <ClInclude Include="Emu\Tls.h" />
     <ClInclude Include="LV2\Kernel\SysTypes.h" />
     <ClInclude Include="LV2\Kernel\sys_cond.h" />
+    <ClInclude Include="LV2\Kernel\sys_semaphore.h" />
     <ClInclude Include="LV2\Kernel\sys_dbg.h" />
     <ClInclude Include="LV2\Kernel\sys_memory.h" />
     <ClInclude Include="LV2\Kernel\sys_mutex.h" />
@@ -211,7 +216,8 @@
     <ClInclude Include="LV2\Kernel\sys_timer.h" />
     <ClInclude Include="LV2\Kernel\sys_tty.h" />
     <ClInclude Include="LV2\Memory\GuestMem.h" />
-    <ClInclude Include="Prx\libsysutil\Include\SysUtil.h" />
+    <ClInclude Include="Prx\libsysutil\cxml.h" />
+    <ClInclude Include="Prx\libsysutil.h" />
     <ClInclude Include="Vfs\Vfs.h" />
     <ClInclude Include="Vfs\VfsHost.h" />
     <ClInclude Include="Vfs\VfsIso.h" />

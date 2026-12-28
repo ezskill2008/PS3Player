@@ -1,6 +1,13 @@
 #include <PS3Player/LV2/Kernel/sys_prx.h>
 #include <PS3Player/Emu/Process.h>
 
+#include <algorithm>
+
+constexpr std::string_view kHleModules[]{
+	"libsysutil.sprx",
+	"libsysutil_np_trophy.sprx",
+};
+
 int
 prxStatusToCellErr
 (PrxStatus status) {
@@ -71,6 +78,11 @@ sys_prx_load_module(
 
 	if (str.empty()) return CELL_EINVAL;
 
+	const std::string file{ str.substr(str.find_last_of('/') + 1) };
+
+	if (std::find(std::begin(kHleModules), std::end(kHleModules), file) != std::end(kHleModules))
+		return static_cast<sys_prx_id_t>(proc.mPrx.LoadHleModule(file));
+
 	LoadResult lr{ proc.LoadModule(str.c_str()) };
 	if (!lr) return 0;
 
@@ -98,8 +110,7 @@ sys_prx_start_module(
 			module->elf.base, module->elf.base + module->elf.imageSize);
 		fflush(nullptr);
 #endif
-		const bool run{ module->state != ModuleState::Started && module->start.guestAddr
-			&& module->name != "cellSysutil_Library" };
+		const bool run{ module->state != ModuleState::Started && module->start.guestAddr };
 
 		pOpt->entry = run ? uint64_t{ module->start.guestAddr } : ~0ull;
 		pOpt->entry2 = ~0ull;
@@ -157,6 +168,18 @@ sys_prx_register_library(
 #if LV2_ENABLE_ARG_LOGGING
 	printf("sys_prx_register_library(%u)\n", id);
 #endif
+
+	return CELL_OK;
+}
+
+int
+sys_prx_get_module_list(
+	PPUThread& thread,
+	uint64_t flags,
+	sys_prx_get_module_list_t* pInfo) {
+	if (!pInfo) return CELL_EFAULT;
+
+	pInfo->count = 0;
 
 	return CELL_OK;
 }

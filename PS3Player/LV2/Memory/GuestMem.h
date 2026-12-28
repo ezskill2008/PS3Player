@@ -98,23 +98,45 @@ public:
 		void* addr,
 		uint32_t size) const;
 
-	bool IsSpuReservationAddress(
-		uint32_t address,
-		uint64_t flags) const;
-
 	inline uint8_t* Base() const { return mBase; }
 
-	uint8_t  Read8(uint32_t addr) const { return load<uint8_t>(addr); }
-	uint16_t Read16(uint32_t addr) const { return load<uint16_t>(addr); }
-	uint32_t Read32(uint32_t addr) const { return load<uint32_t>(addr); }
-	uint64_t Read64(uint32_t addr) const { return load<uint64_t>(addr); }
+	uint8_t  Read8(uint32_t addr) const { return Load<uint8_t>(addr); }
+	uint16_t Read16(uint32_t addr) const { return Load<uint16_t>(addr); }
+	uint32_t Read32(uint32_t addr) const { return Load<uint32_t>(addr); }
+	uint64_t Read64(uint32_t addr) const { return Load<uint64_t>(addr); }
 
 	std::string ReadString(uint32_t addr) const;
 
-	void Write8(uint32_t addr, uint8_t v) { store<uint8_t>(addr, v); }
-	void Write16(uint32_t addr, uint16_t v) { store<uint16_t>(addr, v); }
-	void Write32(uint32_t addr, uint32_t v) { store<uint32_t>(addr, v); }
-	void Write64(uint32_t addr, uint64_t v) { store<uint64_t>(addr, v); }
+	void Write8(uint32_t addr, uint8_t v) { Store<uint8_t>(addr, v); }
+	void Write16(uint32_t addr, uint16_t v) { Store<uint16_t>(addr, v); }
+	void Write32(uint32_t addr, uint32_t v) { Store<uint32_t>(addr, v); }
+	void Write64(uint32_t addr, uint64_t v) { Store<uint64_t>(addr, v); }
+
+	template<typename T>
+	T Load(uint32_t addr) const {
+#if _DEBUG
+		if (!IsCommitted(addr, sizeof(T))) {
+			printf("Invalid guest read! 0x%08X (%zu bytes)\n", addr, sizeof(T));
+			return 0;
+		}
+#endif
+		T value{ 0 };
+		std::memcpy(&value, mBase + addr, sizeof(T));
+		return swap(value);
+	}
+
+	template<typename T>
+	void Store(uint32_t addr, T v) {
+#if _DEBUG
+		if (!IsCommitted(addr, sizeof(T))) {
+			printf("Invalid guest write! 0x%08X (%zu bytes)\n", addr, sizeof(T));
+			return;
+		}
+#endif
+		v = swap(v);
+		std::memcpy(mBase + addr, &v, sizeof(T));
+	}
+
 
 	inline uint32_t ToGuest(const void* ptr) const {
 		if (!ptr) return 0;
@@ -129,31 +151,6 @@ private:
 		else if constexpr (sizeof(T) == 2) return static_cast<T>(LcBSwap16(static_cast<uint16_t>(v)));
 		else if constexpr (sizeof(T) == 4) return static_cast<T>(LcBSwap32(static_cast<uint32_t>(v)));
 		else                               return static_cast<T>(LcBSwap64(static_cast<uint64_t>(v)));
-	}
-
-	template<typename T>
-	T load(uint32_t addr) const {
-#if _DEBUG
-		if (!IsCommitted(addr, sizeof(T))) {
-			printf("Invalid guest read! 0x%08X (%zu bytes)\n", addr, sizeof(T));
-			return 0;
-		}
-#endif
-		T value{ 0 };
-		std::memcpy(&value, mBase + addr, sizeof(T));
-		return swap(value);
-	}
-
-	template<typename T>
-	void store(uint32_t addr, T v) {
-#if _DEBUG
-		if (!IsCommitted(addr, sizeof(T))) {
-			printf("Invalid guest write! 0x%08X (%zu bytes)\n", addr, sizeof(T));
-			return;
-		}
-#endif
-		v = swap(v);
-		std::memcpy(mBase + addr, &v, sizeof(T));
 	}
 
 	uint8_t* host(uint32_t page) const { return mBase + uint64_t{ page } * kPageSize; }

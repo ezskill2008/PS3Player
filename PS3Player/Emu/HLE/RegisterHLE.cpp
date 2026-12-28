@@ -1,18 +1,11 @@
 #include <PS3Player/Emu/HLE/RegisterHLE.h>
 
-#include <PS3Player/Prx/libsysutil/Include/SysUtil.h>
-
-int
-cellSysutilCheckCallback(PPUThread& ppu) {
-	printf("TEST HIT!\n");
-
-	return CELL_OK;
-}
+#include <PS3Player/Prx/libsysutil.h>
 
 const HLELibrary sysutil{ "cellSysutil", 0, 0, {
 	{ 0x189A74DA, functionBinding<cellSysutilCheckCallback> },
 	{ 0x9D98AFA0, functionBinding<cellSysutilRegisterCallback> },
-	{ 0x886D0747 , functionBinding<cellSysutilRegisterCallbackDispatcher> },
+	{ 0x886D0747, functionBinding<cellSysutilRegisterCallbackDispatcher> },
 	{ 0x40E895D3, functionBinding<cellSysutilGetSystemParamInt> },
 	{ 0xE186F9AC, functionBinding<cellSysutilPacketBegin> },
 	{ 0xA2720DF2, functionBinding<cellSysutilPacketWrite> },

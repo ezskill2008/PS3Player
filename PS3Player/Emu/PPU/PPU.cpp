@@ -56,6 +56,7 @@ mask64(uint64_t mb, uint64_t me) {
 	return (mb <= me) ? (begin & end) : (begin | end);
 }
 }
+
 namespace cr {
 inline void
 setCRField(PPUThread& ppu, uint32_t field, uint8_t bits) {
@@ -85,13 +86,6 @@ setCRBit(PPUThread& ppu, uint32_t bit, bool value) {
 }
 
 inline void
-setCRFixedPoint(PPUThread& ppu, int64_t value, bool SO) {
-	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
-	if (SO) bits |= CR_SO;
-	setCRField(ppu, 0, bits);
-}
-
-inline void
 setCRFixedPoint(PPUThread& ppu, uint32_t field, int64_t value, bool SO) {
 	uint8_t bits{ value < 0 ? CR_LT : value > 0 ? CR_GT : CR_EQ };
 	if (SO) bits |= CR_SO;
@@ -107,43 +101,21 @@ setCRUnsigned(PPUThread& ppu, uint32_t field, uint64_t a, uint64_t b, bool SO) {
 
 inline void
 updateRc(PPUThread& ppu, uint64_t r) {
-	if (ppu.inst.rc) {
-		cr::setCRFixedPoint(ppu, static_cast<int64_t>(r), (ppu.reg.xer & XER_SO) != 0);
-	}
-}
-}
-namespace trap {
-inline bool
-check32(uint8_t to, uint32_t a, uint32_t b) {
-	const int32_t sa{ std::bit_cast<int32_t>(a) };
-	const int32_t sb{ std::bit_cast<int32_t>(b) };
+	if (!ppu.inst.rc)
+		return;
 
-	return
-		((to & 0x10) && sa < sb) ||
-		((to & 0x08) && sa > sb) ||
-		((to & 0x04) && a == b) ||
-		((to & 0x02) && a < b) ||
-		((to & 0x01) && a > b);
-}
+	const int64_t value{ std::bit_cast<int64_t>(r) };
 
-inline bool
-check64(uint8_t to, uint64_t a, uint64_t b) {
-	const int64_t sa{ std::bit_cast<int64_t>(a) };
-	const int64_t sb{ std::bit_cast<int64_t>(b) };
+	uint8_t bits{
+		value < 0 ? CR_LT :
+		value > 0 ? CR_GT :
+					CR_EQ
+	};
 
-	return
-		((to & 0x10) && sa < sb) ||
-		((to & 0x08) && sa > sb) ||
-		((to & 0x04) && a == b) ||
-		((to & 0x02) && a < b) ||
-		((to & 0x01) && a > b);
-}
+	if (ppu.reg.xer & XER_SO)
+		bits |= CR_SO;
 
-// Connect this to PPU's synchronous Program exception handling.
-void
-raiseProgramTrap(PPUThread& ppu) {
-	printf("Trap hit at CIA 0x%08X\n", ppu.cia);
-	ppu.exitReq = 1;
+	setCRField(ppu, 0, bits);
 }
 }
 
@@ -173,45 +145,59 @@ getCA(const PPUThread& ppu) {
 	return (ppu.reg.xer & XER_CA) != 0 ? 1 : 0;
 }
 }
+
 namespace arith {
 inline void
 finishXo(PPUThread& ppu, int64_t crValue, bool ov) {
 	if (ppu.inst.oe) {
 		xer::setOV(ppu, ov);
 	}
-	if (ppu.inst.rc) {
-		cr::setCRFixedPoint(ppu, crValue, (ppu.reg.xer & XER_SO) != 0);
-	}
+
+	cr::updateRc(ppu, crValue);
 }
 
 inline void
-addExtended(PPUThread& ppu, uint64_t rd, uint64_t x, uint64_t y, uint8_t cin) {
+addExtended(
+	PPUThread& ppu,
+	uint64_t rd,
+	uint64_t x,
+	uint64_t y,
+	uint8_t cin,
+	bool updateCA = true) {
+
 	uint64_t r{ 0 };
 	const uint8_t cout{ _addcarry_u64(cin, x, y, &r) };
 
 	ppu.reg.gpr[rd] = r;
-	xer::setCA(ppu, cout != 0);
-	finishXo(ppu, static_cast<int64_t>(r), (((x ^ r) & (y ^ r)) >> 63) != 0);
+
+	if (updateCA) {
+		xer::setCA(ppu, cout != 0);
+	}
+
+	finishXo(ppu, static_cast<int64_t>(r),
+		(((x ^ r) & (y ^ r)) >> 63) != 0);
 }
+}
+
+enum class AddrForm { D, DS, X };
+
+template<AddrForm Form, bool Update>
+inline uint64_t
+effaddr(const PPUThread& ppu) {
+	const uint32_t ra{ ppu.inst.ra.Get() };
+	const uint64_t base{ (!Update && ra == 0) ? 0 : ppu.reg.gpr[ra] };
+
+	// Signed displacements are sign-extended by the conversion to uint64_t.
+	if constexpr (Form == AddrForm::X)
+		return base + ppu.reg.gpr[ppu.inst.rb.Get()];
+	else if constexpr (Form == AddrForm::DS)
+		return base + static_cast<uint64_t>(ppu.inst.DispDS());
+	else
+		return base + static_cast<uint64_t>(ppu.inst.simm.Get());
 }
 
 namespace atomic {
 #pragma region load and reserve / store conditional
-// EA = (RA|0) + RB. Misaligned reservation accesses raise an alignment interrupt on
-// hardware, so stop the emulator here.
-inline bool
-calcEa(PPUThread& ppu, uint64_t ra, uint64_t rb, uint32_t size, uint32_t& ea) {
-	const uint64_t b{ ra == 0 ? 0 : ppu.reg.gpr[ra] };
-	ea = static_cast<uint32_t>(b + ppu.reg.gpr[rb]);
-
-	if (ea & (size - 1)) {
-		printf("Misaligned reservation access at 0x%08X (CIA 0x%08X)\n", ea, ppu.cia);
-		ppu.exitReq = 1;
-		return false;
-	}
-
-	return true;
-}
 
 // CR0 = 0b00 || success || XER[SO]
 inline void
@@ -226,8 +212,13 @@ setCR0(PPUThread& ppu, bool success) {
 void
 lwarx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
-	uint32_t ea{ 0 };
-	if (!calcEa(ppu, ra, rb, 4, ea)) return;
+	uint32_t ea{ static_cast<uint32_t>(effaddr<AddrForm::X, false>(ppu)) };
+	if (!ea) return;
+
+	if (!ppu.guestMem->IsCommitted(ea, 4)) {
+		ppu.memAccess = 1;
+		return;
+	}
 
 	const uint32_t v{ ppu.guestMem->Read32(ea) };
 
@@ -240,8 +231,13 @@ lwarx(PPUThread& ppu) {
 void
 ldarx(PPUThread& ppu) {
 	DEFINE_OPS(rd, ra, rb);
-	uint32_t ea{ 0 };
-	if (!calcEa(ppu, ra, rb, 8, ea)) return;
+	uint32_t ea{ static_cast<uint32_t>(effaddr<AddrForm::X, false>(ppu)) };
+	if (!ea) return;
+
+	if (!ppu.guestMem->IsCommitted(ea, 8)) {
+		ppu.memAccess = 1;
+		return;
+	}
 
 	const uint64_t v{ ppu.guestMem->Read64(ea) };
 
@@ -254,15 +250,15 @@ ldarx(PPUThread& ppu) {
 void
 stwcx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
-	uint32_t ea{ 0 };
-	if (!calcEa(ppu, ra, rb, 4, ea)) return;
+	uint32_t ea{ static_cast<uint32_t>(effaddr<AddrForm::X, false>(ppu)) };
+	if (!ea) return;
 
 	bool success{ false };
 
 	if (ppu.resValid && ppu.resAddr == ea) {
 		// Guest memory is stored big endian, so swap the values to host layout and
 		// let the host do an atomic compare-exchange against the value lwarx saw.
-		volatile long* p{ reinterpret_cast<volatile long*>(ppu.guestMem->Base() + ea)};
+		volatile long* p{ reinterpret_cast<volatile long*>(ppu.guestMem->Base() + ea) };
 		const long expected{ static_cast<long>(_byteswap_ulong(static_cast<uint32_t>(ppu.resValue))) };
 		const long desired{ static_cast<long>(_byteswap_ulong(static_cast<uint32_t>(ppu.reg.gpr[rs]))) };
 
@@ -276,13 +272,13 @@ stwcx(PPUThread& ppu) {
 void
 stdcx(PPUThread& ppu) {
 	DEFINE_OPS(rs, ra, rb);
-	uint32_t ea{ 0 };
-	if (!calcEa(ppu, ra, rb, 8, ea)) return;
+	uint32_t ea{ static_cast<uint32_t>(effaddr<AddrForm::X, false>(ppu)) };
+	if (!ea) return;
 
 	bool success{ false };
 
 	if (ppu.resValid && ppu.resAddr == ea) {
-		volatile int64_t* p{ reinterpret_cast<volatile int64_t*>(ppu.guestMem->Base() + ea)};
+		volatile int64_t* p{ reinterpret_cast<volatile int64_t*>(ppu.guestMem->Base() + ea) };
 		const int64_t expected{ static_cast<int64_t>(_byteswap_uint64(ppu.resValue)) };
 		const int64_t desired{ static_cast<int64_t>(_byteswap_uint64(ppu.reg.gpr[rs])) };
 
@@ -394,781 +390,404 @@ sc(PPUThread& ppu) {
 #pragma endregion
 #pragma region condition register logical instructions
 
+template<auto Op>
 void
-crand(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a && b);
-}
-
-void
-crandc(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a && !b);
-}
-
-void
-creqv(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a ^ b));
-}
-
-void
-crnand(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a && b));
-}
-
-void
-crnor(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !(a || b));
-}
-
-void
-cror(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a || b);
-}
-
-void
-crorc(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a || !b);
-}
-
-void
-crxor(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(bb)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a ^ b);
+crLogical(PPUThread& ppu) {
+	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ppu.inst.crba.Get())) };
+	const bool b{ cr::getCRBit(ppu, static_cast<uint32_t>(ppu.inst.crbb.Get())) };
+	printf("cr\n");
+	cr::setCRBit(ppu, static_cast<uint32_t>(ppu.inst.crbd.Get()), Op(a, b));
 }
 
 void
 mcrf(PPUThread& ppu) {
 	cr::setCRField(ppu, ppu.inst.crfd.Get(), cr::getCRField(ppu, ppu.inst.crfs.Get()));
 }
-
-void
-crmove(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), a);
-}
-
-void
-crnot(PPUThread& ppu) {
-	DEFINE_OPS(bt, ba, bb);
-
-	const bool a{ cr::getCRBit(ppu, static_cast<uint32_t>(ba)) };
-
-	cr::setCRBit(ppu, static_cast<uint32_t>(bt), !a);
-}
-
 #pragma endregion
 }
 
 namespace fixedp {
-#pragma region fixed point load
+template<typename T, AddrForm Form, bool Update = false>
 void
-lbz(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
+load(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+	const uint64_t ea{ effaddr<Form, Update>(ppu) };
+	const uint32_t addr{ static_cast<uint32_t>(ea) };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
+	if (!ppu.guestMem->IsCommitted(addr, sizeof(T))) {
 		ppu.memAccess = 1;
 		return;
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
+	const T value{ ppu.guestMem->Load<T>(addr) };
+	gpr[ppu.inst.rd.Get()] = static_cast<uint64_t>(value);
+
+	if constexpr (Update) gpr[ppu.inst.ra.Get()] = ea;
 }
 
+template<typename T, AddrForm Form, bool Update = false>
 void
-lbzu(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
+store(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+	const uint64_t ea{ effaddr<Form, Update>(ppu) };
+	const uint32_t addr{ static_cast<uint32_t>(ea) };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
+	if (!ppu.guestMem->IsCommitted(addr, sizeof(T))) {
 		ppu.memAccess = 1;
 		return;
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
+	ppu.guestMem->Store(addr, static_cast<T>(gpr[ppu.inst.rs.Get()]));
+
+	if constexpr (Update) gpr[ppu.inst.ra.Get()] = ea;
 }
 
+template<typename T>
+T byteswap(T value) {
+	if constexpr (sizeof(T) == 1) return value;
+	else if constexpr (sizeof(T) == 2) return _byteswap_ushort(value);
+	else if constexpr (sizeof(T) == 3) return _byteswap_ulong(value);
+	else return static_cast<T>(_byteswap_uint64(value));
+}
+
+template<typename T>
 void
-lbzx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
+loadbr(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-	
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
+	const uint64_t ea{ effaddr<AddrForm::X, false>(ppu) };
+	const uint32_t addr{ static_cast<uint32_t>(ea) };
+
+	if (!ppu.guestMem->IsCommitted(addr, sizeof(T))) {
 		ppu.memAccess = 1;
 		return;
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
+	const T value{ byteswap(ppu.guestMem->Load<T>(addr)) };
+	gpr[ppu.inst.rd.Get()] = static_cast<uint64_t>(value);
 }
 
+template<typename T>
 void
-lbzux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
+storebr(PPUThread& ppu) {
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
+	const uint64_t ea{ effaddr<AddrForm::X, false>(ppu) };
+	const uint32_t addr{ static_cast<uint32_t>(ea) };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
+	if (!ppu.guestMem->IsCommitted(addr, sizeof(T))) {
 		ppu.memAccess = 1;
 		return;
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read8(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
+	ppu.guestMem->Store(addr, static_cast<T>(byteswap(gpr[ppu.inst.rs.Get()])));
+}
+
+template<auto Op>
+void
+logical(PPUThread& ppu) {
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t r{ Op(gpr[ppu.inst.rs.Get()], gpr[ppu.inst.rb.Get()]) };
+
+	gpr[ppu.inst.ra.Get()] = r;
+	cr::updateRc(ppu, r);
+}
+
+template<auto Op, uint32_t Shift>
+void
+logicalImm(PPUThread& ppu) {
+	auto& gpr{ ppu.reg.gpr };
+	const uint64_t imm{ uint64_t{ ppu.inst.uimm.Get() } << Shift };
+	const uint64_t r{ Op(gpr[ppu.inst.rs.Get()], imm) };
+
+	gpr[ppu.inst.ra.Get()] = r;
+	cr::updateRc(ppu, r);
 }
 
 void
-lhz(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+neg(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	arith::addExtended(ppu, inst.rd, ~ppu.reg.gpr[inst.ra], 0, 1, false);
+}
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
+void
+mulli(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+
+	const int64_t imm{
+		static_cast<int16_t>(inst.simm)
+	};
+
+	ppu.reg.gpr[inst.rd] =
+		ppu.reg.gpr[inst.ra] * static_cast<uint64_t>(imm);
+}
+
+template<bool Neg, bool Shifted, bool UpdateCA, bool Record>
+void
+addSubImm(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint64_t a{ inst.ra ? gpr[inst.ra] : 0 };
+	uint64_t b{ static_cast<uint64_t>(static_cast<int64_t>(
+			static_cast<int16_t>(inst.simm))) };
+
+	if constexpr (Shifted) {
+		b <<= 16;
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
-}
-
-void
-lhzu(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
-	
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
+	if constexpr (Neg) {
+		arith::addExtended(ppu, inst.rd, ~a, b, 1, UpdateCA);
+	}
+	else {
+		arith::addExtended(ppu, inst.rd, a, b, 0, UpdateCA);
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
+	if constexpr (Record) {
+		cr::updateRc(ppu, gpr[inst.rd]);
+	}
 }
 
+template<bool Neg, bool updateCA = true>
 void
-lhzx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
+addSub(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	const auto& gpr{ ppu.reg.gpr };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
+	if constexpr (Neg) {
+		arith::addExtended(ppu,
+			inst.rd,
+			~gpr[inst.ra],
+			gpr[inst.rb],
+			1,
+			updateCA);
+	}
+	else {
+		arith::addExtended(ppu,
+			inst.rd,
+			gpr[inst.ra],
+			gpr[inst.rb],
+			0,
+			updateCA);
+	}
+}
+
+template<bool Neg, uint64_t Imm, bool UseCA = false>
+void
+addSubImmReg(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	const auto& gpr{ ppu.reg.gpr };
+
+	const uint8_t cin{
+		UseCA ? xer::getCA(ppu) : static_cast<uint8_t>(Neg)
+	};
+
+	if constexpr (Neg) {
+		arith::addExtended(ppu,
+			inst.rd,
+			~gpr[inst.ra],
+			Imm,
+			cin);
+	}
+	else {
+		arith::addExtended(ppu,
+			inst.rd,
+			gpr[inst.ra],
+			Imm,
+			cin);
+	}
+}
+
+template<bool Signed, bool High = false, bool CheckOverflow = false>
+void
+mul32(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	auto& gpr{ ppu.reg.gpr };
+
+	uint64_t r{};
+
+	if constexpr (Signed) {
+		const int64_t a{ static_cast<int32_t>(gpr[inst.ra]) };
+		const int64_t b{ static_cast<int32_t>(gpr[inst.rb]) };
+		const int64_t product{ a * b };
+
+		if constexpr (High) {
+			r = static_cast<uint64_t>(product >> 32);
+		}
+		else {
+			r = static_cast<uint32_t>(product);
+		}
+
+		if constexpr (CheckOverflow) {
+			gpr[inst.rd] = r;
+
+			arith::finishXo(ppu, static_cast<int32_t>(r),
+				product != static_cast<int64_t>(static_cast<int32_t>(product)));
+		}
+		else {
+			gpr[inst.rd] = r;
+			cr::updateRc(ppu, r);
+		}
+	}
+	else {
+		const uint64_t a{ static_cast<uint32_t>(gpr[inst.ra]) };
+		const uint64_t b{ static_cast<uint32_t>(gpr[inst.rb]) };
+
+		const uint64_t product{ a * b };
+
+		if constexpr (High) {
+			r = product >> 32;
+		}
+		else {
+			r = static_cast<uint32_t>(product);
+		}
+
+		gpr[inst.rd] = r;
+		cr::updateRc(ppu, r);
+	}
+}
+
+template<bool Signed, bool High = false, bool CheckOverflow = false>
+void
+mul64(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
+	auto& gpr{ ppu.reg.gpr };
+
+	uint64_t hi{};
+
+	if constexpr (Signed) {
+		const int64_t lo{
+			_mul128(
+				static_cast<int64_t>(gpr[inst.ra]),
+				static_cast<int64_t>(gpr[inst.rb]),
+				reinterpret_cast<int64_t*>(&hi))
+		};
+
+		if constexpr (High) {
+			// The high half is signed.
+			int64_t signedHi{};
+			_mul128(
+				static_cast<int64_t>(gpr[inst.ra]),
+				static_cast<int64_t>(gpr[inst.rb]),
+				&signedHi);
+
+			gpr[inst.rd] = static_cast<uint64_t>(signedHi);
+		}
+		else {
+			gpr[inst.rd] = static_cast<uint64_t>(lo);
+
+			if constexpr (CheckOverflow) {
+				arith::finishXo(ppu, lo, hi != (lo >> 63));
+				return;
+			}
+		}
+	}
+	else {
+		const uint64_t lo{
+			_umul128(gpr[inst.ra], gpr[inst.rb], &hi)
+		};
+
+		if constexpr (High) {
+			gpr[inst.rd] = hi;
+		}
+		else {
+			gpr[inst.rd] = lo;
+		}
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
+	cr::updateRc(ppu, gpr[inst.rd]);
 }
 
+template<bool Signed, bool Word>
 void
-lhzux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
+div(PPUThread& ppu) {
+	const auto& inst{ ppu.inst };
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
+	bool ov{};
+	uint64_t r{};
+
+	if constexpr (Word) {
+		if constexpr (Signed) {
+			const int32_t a{ static_cast<int32_t>(gpr[inst.ra]) };
+			const int32_t b{ static_cast<int32_t>(gpr[inst.rb]) };
+
+			ov = b == 0 || (a == INT32_MIN && b == -1);
+
+			if (!ov) {
+				r = static_cast<uint32_t>(a / b);
+			}
+
+			r = static_cast<uint64_t>(
+				static_cast<int64_t>(static_cast<int32_t>(r)));
+		}
+		else {
+			const uint32_t a{ static_cast<uint32_t>(gpr[inst.ra]) };
+			const uint32_t b{ static_cast<uint32_t>(gpr[inst.rb]) };
+
+			ov = b == 0;
+			r = ov ? 0 : a / b;
+		}
+	}
+	else {
+		if constexpr (Signed) {
+			const int64_t a{ static_cast<int64_t>(gpr[inst.ra]) };
+			const int64_t b{ static_cast<int64_t>(gpr[inst.rb]) };
+
+			ov = b == 0 || (a == INT64_MIN && b == -1);
+			r = ov ? 0 : static_cast<uint64_t>(a / b);
+		}
+		else {
+			const uint64_t a{ gpr[inst.ra] };
+			const uint64_t b{ gpr[inst.rb] };
+
+			ov = b == 0;
+			r = ov ? 0 : a / b;
+		}
 	}
 
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
+	gpr[inst.rd] = r;
+	arith::finishXo(ppu, static_cast<int64_t>(r), ov);
 }
 
+template<typename T>
 void
-lha(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
+extendSign(PPUThread& ppu) {
+	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
+	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<T>(gpr[rs]))) };
 
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
+	gpr[ra] = r;
+
+	cr::updateRc(ppu, r);
+}
+
+template<typename T, bool Immediate = false>
+void
+trap(PPUThread& ppu) {
+	using S = std::make_signed_t<T>;
+
+	const auto& gpr{ ppu.reg.gpr };
+	const uint32_t to{ ppu.inst.to.Get() };
+
+	const T a{ static_cast<T>(gpr[ppu.inst.ra.Get()]) };
+	T b{};
+
+	// simm is signed, so converting it to T sign-extends it.
+	if constexpr (Immediate) b = static_cast<T>(ppu.inst.simm.Get());
+	else b = static_cast<T>(gpr[ppu.inst.rb.Get()]);
+
+	const S sa{ static_cast<S>(a) };
+	const S sb{ static_cast<S>(b) };
+
+	if (((to & 0x10) && sa < sb) ||
+		((to & 0x08) && sa > sb) ||
+		((to & 0x04) && a == b) ||
+		((to & 0x02) && a < b) ||
+		((to & 0x01) && a > b)) {
+		printf("Trap hit at CIA 0x%08X\n", ppu.cia);
+		ppu.exitReq = 1;
 	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
-		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
-		)));
 }
 
-void
-lhau(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
-		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
-		)));
-	gpr[ra] = ea;
-}
-
-void
-lhax(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
-		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
-		)));
-}
-
-void
-lhaux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(
-		ppu.guestMem->Read16(static_cast<uint32_t>(ea))
-		)));
-	gpr[ra] = ea;
-}
-
-void
-lwz(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
-}
-
-void
-lwzu(PPUThread& ppu) {
-	DEFINE_OPS(rd, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<int64_t>(static_cast<int16_t>(d)) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
-}
-
-void
-lwzx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
-}
-
-void
-lwzux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
-	gpr[ra] = ea;
-}
-
-void
-lwa(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, ds);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
-		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
-		)));
-}
-
-void
-lwax(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
-		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
-		)));
-}
-
-void
-lwaux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(
-		ppu.guestMem->Read32(static_cast<uint32_t>(ea))
-		)));
-	gpr[ra] = ea;
-}
-
-void
-ld(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, ds);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
-}
-
-void
-ldu(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, ds);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
-	gpr[ra] = ea;
-}
-
-void
-ldx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
-}
-
-void
-ldux(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	gpr[rd] = ppu.guestMem->Read64(static_cast<uint32_t>(ea));
-	gpr[ra] = ea;
-}
-
-#pragma endregion
-#pragma region fixed point store
-void
-stb(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
-}
-
-void
-stbu(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-stbx(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
-}
-
-void
-stbux(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint8_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write8(static_cast<uint32_t>(ea), static_cast<uint8_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-sth(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
-}
-
-void
-sthu(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-	
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-sthx(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
-}
-
-void
-sthux(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint16_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write16(static_cast<uint32_t>(ea), static_cast<uint16_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-stw(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
-}
-
-void
-stwu(PPUThread& ppu) {
-	DEFINE_OPS(rs, d, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(d))) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-stwx(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
-}
-
-void
-stwux(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint32_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write32(static_cast<uint32_t>(ea), static_cast<uint32_t>(gpr[rs]));
-	gpr[ra] = ea;
-}
-
-void
-std(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, ds);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
-}
-
-void
-stdu(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, ds);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + static_cast<uint64_t>(static_cast<int64_t>(ppu.inst.DispDS())) };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
-	gpr[ra] = ea;
-}
-
-
-void
-stdx(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
-}
-
-void
-stdux(PPUThread& ppu) {
-	DEFINE_OPS(rs, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t b{ gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-	
-	if (!ppu.guestMem->IsCommitted(static_cast<uint32_t>(ea), sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-
-	ppu.guestMem->Write64(static_cast<uint32_t>(ea), gpr[rs]);
-	gpr[ra] = ea;
-}
-#pragma endregion
-#pragma region fixed point load/store byte reversed
-void
-lhbrx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	gpr[rd] = _byteswap_ushort(ppu.guestMem->Read16(static_cast<uint32_t>(ea)));
-}
-
-void
-lwbrx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	gpr[rd] = _byteswap_ulong(ppu.guestMem->Read32(static_cast<uint32_t>(ea)));
-}
-
-void
-sthbrx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	ppu.guestMem->Write16(static_cast<uint32_t>(ea), _byteswap_ushort(static_cast<uint16_t>(gpr[rd])));
-}
-
-void
-stwbrx(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t b{ ra == 0 ? 0 : gpr[ra] };
-	const uint64_t ea{ b + gpr[rb] };
-
-	ppu.guestMem->Write32(static_cast<uint32_t>(ea), _byteswap_ulong(static_cast<uint32_t>(gpr[rd])));
-}
-
-#pragma endregion
 #pragma region fixed point load/store multiple
 void
 lmw(PPUThread& ppu) {
@@ -1301,340 +920,6 @@ dcbz(PPUThread& ppu) {
 }
 
 #pragma endregion
-#pragma region fixed point arithmetic
-void
-addi(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t imm{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
-
-	gpr[rd] = (ra == 0) ? imm : gpr[ra] + imm;
-}
-
-void
-addis(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t imm{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) << 16 };
-	gpr[rd] = (ra == 0) ? imm : gpr[ra] + imm;
-}
-
-void
-addic(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
-
-	uint64_t r{ 0 };
-	const uint8_t cout{ _addcarry_u64(0, a, b, &r) };
-
-	gpr[rd] = r;
-
-	if (cout) {
-		ppu.reg.xer |= XER_CA;
-	}
-	else {
-		ppu.reg.xer &= ~static_cast<uint64_t>(XER_CA);
-	}
-}
-
-void
-addicd(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
-
-	uint64_t r{ 0 };
-	const uint8_t cout{ _addcarry_u64(0, a, b, &r) };
-
-	gpr[rd] = r;
-
-	cr::setCRFixedPoint(ppu,
-		static_cast<int64_t>(r),
-		(ppu.reg.xer & XER_SO) != 0);
-
-	if (cout) {
-		ppu.reg.xer |= XER_CA;
-	}
-	else {
-		ppu.reg.xer &= ~static_cast<uint64_t>(XER_CA);
-	}
-}
-
-void
-add(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ gpr[rb] };
-	const uint64_t r{ a + b };
-
-	gpr[rd] = r;
-
-	if (ppu.inst.oe) {
-		const bool ov{ ((a ^ r) & (b ^ r)) >> 63 != 0 };
-		if (ov) {
-			ppu.reg.xer |= (XER_OV | XER_SO);   // set OV, and SO is sticky
-		}
-		else {
-			ppu.reg.xer &= ~XER_OV;             // clear OV only; SO is never cleared here
-		}
-	}
-	if (ppu.inst.rc) {
-		cr::setCRFixedPoint(ppu,
-			static_cast<int64_t>(r),
-			(ppu.reg.xer & XER_SO) != 0);
-	}
-}
-
-void
-subf(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ gpr[rb] };
-	const uint64_t r{ ~a + b + 1 };
-
-	gpr[rd] = r;
-
-	if (ppu.inst.oe) {
-		const bool ov{ (((a ^ b) & (b ^ r)) >> 63) != 0 };
-		if (ov) {
-			ppu.reg.xer |= (XER_OV | XER_SO);   // set OV, and SO is sticky
-		}
-		else {
-			ppu.reg.xer &= ~XER_OV;             // clear OV only; SO is never cleared here
-		}
-	}
-	if (ppu.inst.rc) {
-		cr::setCRFixedPoint(ppu,
-			static_cast<int64_t>(r),
-			(ppu.reg.xer & XER_SO) != 0);
-	}
-}
-
-void
-neg(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t a{ gpr[ra] };
-	const uint64_t r{ ~a + 1 };
-
-	gpr[rd] = r;
-
-	if (ppu.inst.oe) {
-		const bool ov{ a == 0x8000000000000000ull };
-		if (ov) {
-			ppu.reg.xer |= (XER_OV | XER_SO);   // set OV, and SO is sticky
-		}
-		else {
-			ppu.reg.xer &= ~XER_OV;             // clear OV only; SO is never cleared here
-		}
-	}
-	if (ppu.inst.rc) {
-		cr::setCRFixedPoint(ppu,
-			static_cast<int64_t>(r),
-			(ppu.reg.xer & XER_SO) != 0);
-	}
-}
-
-void
-mulli(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-	const int64_t imm{ static_cast<int16_t>(simm) };
-
-	gpr[rd] = gpr[ra] * static_cast<uint64_t>(imm);
-}
-
-void
-subfic(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, simm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t imm{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(simm))) };
-
-	uint64_t r{ 0 };
-	const uint8_t cout{ _addcarry_u64(1, ~gpr[ra], imm, &r) };
-
-	gpr[rd] = r;
-	xer::setCA(ppu, cout != 0);
-}
-
-void
-addc(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ppu.reg.gpr[rb], 0);
-}
-
-void
-adde(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ppu.reg.gpr[rb], xer::getCA(ppu));
-}
-
-void
-addme(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra);
-	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], ~0ull, xer::getCA(ppu));
-}
-
-void
-addze(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra);
-	arith::addExtended(ppu, rd, ppu.reg.gpr[ra], 0, xer::getCA(ppu));
-}
-
-void
-subfc(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ppu.reg.gpr[rb], 1);
-}
-
-void
-subfe(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ppu.reg.gpr[rb], xer::getCA(ppu));
-}
-
-void
-subfme(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra);
-	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], ~0ull, xer::getCA(ppu));
-}
-
-void
-subfze(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra);
-	arith::addExtended(ppu, rd, ~ppu.reg.gpr[ra], 0, xer::getCA(ppu));
-}
-
-void
-mullw(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const int64_t a{ static_cast<int32_t>(gpr[ra]) };
-	const int64_t b{ static_cast<int32_t>(gpr[rb]) };
-	const int64_t r{ a * b };
-
-	gpr[rd] = static_cast<uint64_t>(r);
-	arith::finishXo(ppu, r, r != static_cast<int64_t>(static_cast<int32_t>(r)));
-}
-
-void
-mulhw(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const int64_t a{ static_cast<int32_t>(gpr[ra]) };
-	const int64_t b{ static_cast<int32_t>(gpr[rb]) };
-	const int64_t r{ (a * b) >> 32 };
-
-	gpr[rd] = static_cast<uint64_t>(r);
-	cr::updateRc(ppu, gpr[rd]);
-}
-
-void
-mulhwu(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t a{ static_cast<uint32_t>(gpr[ra]) };
-	const uint64_t b{ static_cast<uint32_t>(gpr[rb]) };
-	const uint64_t r{ (a * b) >> 32 };
-
-	gpr[rd] = r;
-	cr::updateRc(ppu, r);
-}
-
-void
-mulld(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	int64_t hi{ 0 };
-	const int64_t lo{ _mul128(static_cast<int64_t>(gpr[ra]), static_cast<int64_t>(gpr[rb]), &hi) };
-
-	gpr[rd] = static_cast<uint64_t>(lo);
-	arith::finishXo(ppu, lo, hi != (lo >> 63));   // overflow if the 128-bit product doesn't fit in 64
-}
-
-void
-mulhd(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	int64_t hi{ 0 };
-	_mul128(static_cast<int64_t>(gpr[ra]), static_cast<int64_t>(gpr[rb]), &hi);
-
-	gpr[rd] = static_cast<uint64_t>(hi);
-	cr::updateRc(ppu, gpr[rd]);
-}
-
-void
-mulhdu(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	uint64_t hi{ 0 };
-	_umul128(gpr[ra], gpr[rb], &hi);
-
-	gpr[rd] = hi;
-	cr::updateRc(ppu, hi);
-}
-
-void
-divw(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const int32_t a{ static_cast<int32_t>(gpr[ra]) };
-	const int32_t b{ static_cast<int32_t>(gpr[rb]) };
-	const bool ov{ b == 0 || (a == INT32_MIN && b == -1) };
-	const uint32_t r{ ov ? 0u : static_cast<uint32_t>(a / b) };
-
-	gpr[rd] = r;
-	arith::finishXo(ppu, static_cast<int32_t>(r), ov);
-}
-
-void
-divwu(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
-	const uint32_t b{ static_cast<uint32_t>(gpr[rb]) };
-	const bool ov{ b == 0 };
-	const uint32_t r{ ov ? 0u : a / b };
-
-	gpr[rd] = r;
-	arith::finishXo(ppu, static_cast<int32_t>(r), ov);
-}
-
-void
-divd(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const int64_t a{ static_cast<int64_t>(gpr[ra]) };
-	const int64_t b{ static_cast<int64_t>(gpr[rb]) };
-	const bool ov{ b == 0 || (a == INT64_MIN && b == -1) };
-	const int64_t r{ ov ? 0 : a / b };
-
-	gpr[rd] = static_cast<uint64_t>(r);
-	arith::finishXo(ppu, r, ov);
-}
-
-void
-divdu(PPUThread& ppu) {
-	DEFINE_OPS(rd, ra, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ gpr[rb] };
-	const bool ov{ b == 0 };
-	const uint64_t r{ ov ? 0 : a / b };
-
-	gpr[rd] = r;
-	arith::finishXo(ppu, static_cast<int64_t>(r), ov);
-}
-
-#pragma endregion
 #pragma region fixed point compare
 void
 cmpi(PPUThread& ppu) {
@@ -1690,197 +975,6 @@ cmpl(PPUThread& ppu) {
 #pragma endregion
 #pragma region fixed point logical
 void
-andi(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) };
-	const uint64_t r{ s & ui };
-
-	gpr[ra] = r;
-
-	cr::setCRFixedPoint(ppu, static_cast<int64_t>(r), (ppu.reg.xer & XER_SO) != 0);
-}
-
-void
-andis(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) << 16 };
-	const uint64_t r{ s & ui };
-
-	gpr[ra] = r;
-
-	cr::setCRFixedPoint(ppu, static_cast<int64_t>(r), (ppu.reg.xer & XER_SO) != 0);
-}
-
-void
-ori(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) };
-	const uint64_t r{ s | ui };
-
-	gpr[ra] = r;
-}
-
-void
-oris(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) << 16 };
-	const uint64_t r{ s | ui };
-
-	gpr[ra] = r;
-}
-
-void
-xori(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) };
-	const uint64_t r{ s ^ ui };
-
-	gpr[ra] = r;
-}
-
-void
-xoris(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, uimm);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t s{ gpr[rs] };
-	const uint64_t ui{ static_cast<uint64_t>(static_cast<uint16_t>(uimm)) << 16 };
-	const uint64_t r{ s ^ ui };
-
-	gpr[ra] = r;
-}
-
-void
-andx(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ gpr[rs] & gpr[rb] };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-orx(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ gpr[rs] | gpr[rb] };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-xorx(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ gpr[rs] ^ gpr[rb] };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-nand(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ ~(gpr[rs] & gpr[rb]) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-nor(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ ~(gpr[rs] | gpr[rb]) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-andc(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ gpr[rs] & ~gpr[rb] };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-eqv(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ ~(gpr[rs] ^ gpr[rb]) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-orc(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs, rb);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ gpr[rs] | ~gpr[rb] };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-extsb(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(gpr[rs]))) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-extsh(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(gpr[rs]))) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
-extsw(PPUThread& ppu) {
-	DEFINE_OPS(ra, rs);
-	auto& gpr{ ppu.reg.gpr };
-	const uint64_t r{ static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(gpr[rs]))) };
-
-	gpr[ra] = r;
-
-	cr::updateRc(ppu, r);
-}
-
-void
 cntlzd(PPUThread& ppu) {
 	DEFINE_OPS(ra, rs);
 	auto& gpr{ ppu.reg.gpr };
@@ -1915,65 +1009,6 @@ popcntb(PPUThread& ppu) {
 	gpr[ra] = x;
 }
 
-#pragma endregion
-#pragma region fixed point trap
-void
-tw(PPUThread& ppu) {
-	DEFINE_OPS(to, ra, rb);
-
-	const auto& gpr{ ppu.reg.gpr };
-
-	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
-	const uint32_t b{ static_cast<uint32_t>(gpr[rb]) };
-
-	if (trap::check32(static_cast<uint8_t>(to), a, b)) {
-		trap::raiseProgramTrap(ppu);
-	}
-}
-
-void
-twi(PPUThread& ppu) {
-	DEFINE_OPS(to, ra, simm);
-
-	const auto& gpr{ ppu.reg.gpr };
-
-	const uint32_t a{ static_cast<uint32_t>(gpr[ra]) };
-	const uint32_t b{ static_cast<uint32_t>(simm) };
-
-	if (trap::check32(static_cast<uint8_t>(to), a, b)) {
-		trap::raiseProgramTrap(ppu);
-	}
-}
-
-void
-td(PPUThread& ppu) {
-	DEFINE_OPS(to, ra, rb);
-
-	const auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ gpr[rb] };
-
-	if (trap::check64(static_cast<uint8_t>(to), a, b)) {
-		trap::raiseProgramTrap(ppu);
-	}
-}
-
-void
-tdi(PPUThread& ppu) {
-	DEFINE_OPS(to, ra, simm);
-
-	const auto& gpr{ ppu.reg.gpr };
-
-	const uint64_t a{ gpr[ra] };
-	const uint64_t b{ static_cast<uint64_t>(
-		static_cast<int64_t>(simm)
-	) };
-
-	if (trap::check64(static_cast<uint8_t>(to), a, b)) {
-		trap::raiseProgramTrap(ppu);
-	}
-}
 #pragma endregion
 #pragma region fixed point rotate and shift
 void
@@ -2400,8 +1435,13 @@ mftb(PPUThread& ppu) {
 	const uint64_t tb{ ppu.reg.timeBase };
 
 	switch (tbr) {
-	case 268: ppu.reg.gpr[rt] = tb; break;                                // full TB
-	case 269: ppu.reg.gpr[rt] = static_cast<uint32_t>(tb >> 32); break;   // TBU
+	case 268:
+		ppu.reg.gpr[rt] = static_cast<uint32_t>(tb);
+		break;
+
+	case 269:
+		ppu.reg.gpr[rt] = static_cast<uint32_t>(tb >> 32);
+		break;
 	default:  ppu.reg.gpr[rt] = 0; break;
 	}
 }
@@ -2409,174 +1449,172 @@ mftb(PPUThread& ppu) {
 
 using InstTable = std::array<instructionOp, static_cast<size_t>(InstMnemonic::Vaddubm)>;
 
-// Integer, branch and system handlers. Floating point lives in PPUFpu.cpp (nullptr here),
-// VMX in PPUVmx.cpp.
 constexpr InstTable
 makeInstTable() {
 	InstTable t{};
 	const auto set{ [&t](InstMnemonic m, instructionOp op) { t[static_cast<size_t>(m)] = op; } };
 	using enum InstMnemonic;
 
-	set(Tdi, fixedp::tdi);
-	set(Twi, fixedp::twi);
-	set(Mulli, fixedp::mulli);
-	set(Subfic, fixedp::subfic);
-	set(Cmpli, fixedp::cmpli);
-	set(Cmpi, fixedp::cmpi);
-	set(Addic, fixedp::addic);
-	set(Addicd, fixedp::addicd);
-	set(Addi, fixedp::addi);
-	set(Addis, fixedp::addis);
-	set(Bc, branch::bc);
-	set(Sc, branch::sc);
-	set(B, branch::b);
+	set(Tdi,	fixedp::trap<uint64_t, true>);
+	set(Twi,	fixedp::trap<uint32_t, true>);
+	set(Mulli,	fixedp::mulli);
+	set(Subfic,	fixedp::addSubImm<true,  false, true, false>);
+	set(Cmpli,	fixedp::cmpli);
+	set(Cmpi,	fixedp::cmpi);
+	set(Addic,	fixedp::addSubImm<false, false, true,  false>);
+	set(Addicd, fixedp::addSubImm<false, false, true,  true>);
+	set(Addi,	fixedp::addSubImm<false, false, false, false>);
+	set(Addis,	fixedp::addSubImm<false, true,  false, false>);
+	set(Bc,		branch::bc);
+	set(Sc,		branch::sc);
+	set(B,		branch::b);
 	set(Rlwimi, fixedp::rlwimi);
 	set(Rlwinm, fixedp::rlwinm);
-	set(Rlwnm, fixedp::rlwnm);
-	set(Ori, fixedp::ori);
-	set(Oris, fixedp::oris);
-	set(Xori, fixedp::xori);
-	set(Xoris, fixedp::xoris);
-	set(Andi, fixedp::andi);
-	set(Andis, fixedp::andis);
-	set(Lwz, fixedp::lwz);
-	set(Lwzu, fixedp::lwzu);
-	set(Lbz, fixedp::lbz);
-	set(Lbzu, fixedp::lbzu);
-	set(Stw, fixedp::stw);
-	set(Stwu, fixedp::stwu);
-	set(Stb, fixedp::stb);
-	set(Stbu, fixedp::stbu);
-	set(Lhz, fixedp::lhz);
-	set(Lhzu, fixedp::lhzu);
-	set(Lha, fixedp::lha);
-	set(Lhau, fixedp::lhau);
-	set(Sth, fixedp::sth);
-	set(Sthu, fixedp::sthu);
-	set(Lmw, fixedp::lmw);
-	set(Stmw, fixedp::stmw);
-	set(Ld, fixedp::ld);
-	set(Ldu, fixedp::ldu);
-	set(Lwa, fixedp::lwa);
-	set(Std, fixedp::std);
-	set(Stdu, fixedp::stdu);
-	set(Mcrf, branch::mcrf);
-	set(Bclr, branch::bclr);
-	set(Crnor, branch::crnor);
-	set(Crandc, branch::crandc);
-	set(Crxor, branch::crxor);
-	set(Crnand, branch::crnand);
-	set(Crand, branch::crand);
-	set(Creqv, branch::creqv);
-	set(Crorc, branch::crorc);
-	set(Cror, branch::cror);
-	set(Bcctr, branch::bcctr);
+	set(Rlwnm,	fixedp::rlwnm);
+	set(Ori,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s | i; }, 0>);
+	set(Oris,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s | i; }, 16>);
+	set(Xori,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s ^ i; }, 0>);
+	set(Xoris,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s ^ i; }, 16>);
+	set(Andi,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s & i; }, 0>);
+	set(Andis,	fixedp::logicalImm<[](uint64_t s, uint64_t i) { return s & i; }, 16>);
+	set(Lwz,	fixedp::load<uint32_t, AddrForm::D>);
+	set(Lwzu,	fixedp::load<uint32_t, AddrForm::D, true>);
+	set(Lbz,	fixedp::load<uint8_t, AddrForm::D>);
+	set(Lbzu,	fixedp::load<uint8_t, AddrForm::D, true>);
+	set(Stw,	fixedp::store<uint32_t, AddrForm::D>);
+	set(Stwu,	fixedp::store<uint32_t, AddrForm::D, true>);
+	set(Stb,	fixedp::store<uint8_t, AddrForm::D>);
+	set(Stbu,	fixedp::store<uint8_t, AddrForm::D, true>);
+	set(Lhz,	fixedp::load<uint16_t, AddrForm::D>);
+	set(Lhzu,	fixedp::load<uint16_t, AddrForm::D, true>);
+	set(Lha,	fixedp::load<int16_t, AddrForm::D>);
+	set(Lhau,	fixedp::load<int16_t, AddrForm::D, true>);
+	set(Sth,	fixedp::store<uint16_t, AddrForm::D>);
+	set(Sthu,	fixedp::store<uint16_t, AddrForm::D, true>);
+	set(Lmw,	fixedp::lmw);
+	set(Stmw,	fixedp::stmw);
+	set(Ld,		fixedp::load<uint64_t, AddrForm::DS>);
+	set(Ldu,	fixedp::load<uint64_t, AddrForm::DS, true>);
+	set(Lwa,	fixedp::load<int32_t, AddrForm::DS>);
+	set(Std,	fixedp::store<uint64_t, AddrForm::DS>);
+	set(Stdu,	fixedp::store<uint64_t, AddrForm::DS, true>);
+	set(Mcrf,	branch::mcrf);
+	set(Bclr,	branch::bclr);
+	set(Crnor,	branch::crLogical < [](bool a, bool b) { return !(a || b); } > );
+	set(Crandc,	branch::crLogical < [](bool a, bool b) { return a && !b; } > );
+	set(Crxor,	branch::crLogical < [](bool a, bool b) { return a ^ b; } > );
+	set(Crnand,	branch::crLogical < [](bool a, bool b) { return !(a && b); } > );
+	set(Crand,	branch::crLogical < [](bool a, bool b) { return a && b; } > );
+	set(Creqv,	branch::crLogical < [](bool a, bool b) { return !(a ^ b); } > );
+	set(Crorc,	branch::crLogical < [](bool a, bool b) { return a || !b; } > );
+	set(Cror,	branch::crLogical < [](bool a, bool b) { return a || b; } > );
+	set(Bcctr,	branch::bcctr);
 	set(Rldicl, fixedp::rldicl);
 	set(Rldicr, fixedp::rldicr);
-	set(Rldic, fixedp::rldic);
+	set(Rldic,	fixedp::rldic);
 	set(Rldimi, fixedp::rldimi);
-	set(Rldcl, fixedp::rldcl);
-	set(Rldcr, fixedp::rldcr);
-	set(Cmp, fixedp::cmp);
-	set(Cmpl, fixedp::cmpl);
-	set(Tw, fixedp::tw);
-	set(Td, fixedp::td);
-	set(Lbzx, fixedp::lbzx);
-	set(Lbzux, fixedp::lbzux);
-	set(Lhzx, fixedp::lhzx);
-	set(Lhzux, fixedp::lhzux);
-	set(Lhax, fixedp::lhax);
-	set(Lhaux, fixedp::lhaux);
-	set(Lwzx, fixedp::lwzx);
-	set(Lwzux, fixedp::lwzux);
-	set(Lwax, fixedp::lwax);
-	set(Lwaux, fixedp::lwaux);
-	set(Ldx, fixedp::ldx);
-	set(Ldux, fixedp::ldux);
-	set(Stbx, fixedp::stbx);
-	set(Stbux, fixedp::stbux);
-	set(Sthx, fixedp::sthx);
-	set(Sthux, fixedp::sthux);
-	set(Stwx, fixedp::stwx);
-	set(Stwux, fixedp::stwux);
-	set(Stdx, fixedp::stdx);
-	set(Stdux, fixedp::stdux);
-	set(Lhbrx, fixedp::lhbrx);
-	set(Lwbrx, fixedp::lwbrx);
-	set(Sthbrx, fixedp::sthbrx);
-	set(Stwbrx, fixedp::stwbrx);
-	set(Lswi, fixedp::lswi);
-	set(Lswx, fixedp::lswx);
-	set(Stswi, fixedp::stswi);
-	set(Stswx, fixedp::stswx);
-	set(Add, fixedp::add);
-	set(Addc, fixedp::addc);
-	set(Adde, fixedp::adde);
-	set(Addme, fixedp::addme);
-	set(Addze, fixedp::addze);
-	set(Subf, fixedp::subf);
-	set(Subfc, fixedp::subfc);
-	set(Subfe, fixedp::subfe);
-	set(Subfme, fixedp::subfme);
-	set(Subfze, fixedp::subfze);
-	set(Neg, fixedp::neg);
-	set(Mullw, fixedp::mullw);
-	set(Mulld, fixedp::mulld);
-	set(Mulhw, fixedp::mulhw);
-	set(Mulhwu, fixedp::mulhwu);
-	set(Mulhd, fixedp::mulhd);
-	set(Mulhdu, fixedp::mulhdu);
-	set(Divw, fixedp::divw);
-	set(Divwu, fixedp::divwu);
-	set(Divd, fixedp::divd);
-	set(Divdu, fixedp::divdu);
-	set(And, fixedp::andx);
-	set(Andc, fixedp::andc);
-	set(Or, fixedp::orx);
-	set(Orc, fixedp::orc);
-	set(Xor, fixedp::xorx);
-	set(Nand, fixedp::nand);
-	set(Nor, fixedp::nor);
-	set(Eqv, fixedp::eqv);
-	set(Extsb, fixedp::extsb);
-	set(Extsh, fixedp::extsh);
-	set(Extsw, fixedp::extsw);
+	set(Rldcl,	fixedp::rldcl);
+	set(Rldcr,	fixedp::rldcr);
+	set(Cmp,	fixedp::cmp);
+	set(Cmpl,	fixedp::cmpl);
+	set(Tw,		fixedp::trap<uint32_t>);
+	set(Td,		fixedp::trap<uint64_t>);
+	set(Lbzx,	fixedp::load<uint8_t, AddrForm::X>);
+	set(Lbzux,	fixedp::load<uint8_t, AddrForm::X, true>);
+	set(Lhzx,	fixedp::load<uint16_t, AddrForm::X>);
+	set(Lhzux,	fixedp::load<uint16_t, AddrForm::X, true>);
+	set(Lhax,	fixedp::load<int16_t, AddrForm::X>);
+	set(Lhaux,	fixedp::load<int16_t, AddrForm::X, true>);
+	set(Lwzx,	fixedp::load<uint32_t, AddrForm::X>);
+	set(Lwzux,	fixedp::load<uint32_t, AddrForm::X, true>);
+	set(Lwax,	fixedp::load<int32_t, AddrForm::X>);
+	set(Lwaux,	fixedp::load<int32_t, AddrForm::X, true>);
+	set(Ldx,	fixedp::load<uint64_t, AddrForm::X>);
+	set(Ldux,	fixedp::load<uint64_t, AddrForm::X, true>);
+	set(Stbx,	fixedp::store<uint8_t, AddrForm::X>);
+	set(Stbux,	fixedp::store<uint8_t, AddrForm::X, true>);
+	set(Sthx,	fixedp::store<uint16_t, AddrForm::X>);
+	set(Sthux,	fixedp::store<uint16_t, AddrForm::X, true>);
+	set(Stwx,	fixedp::store<uint32_t, AddrForm::X>);
+	set(Stwux,	fixedp::store<uint32_t, AddrForm::X, true>);
+	set(Stdx,	fixedp::store<uint64_t, AddrForm::X>);
+	set(Stdux,	fixedp::store<uint64_t, AddrForm::X, true>);
+	set(Lhbrx,	fixedp::loadbr<uint16_t>);
+	set(Lwbrx,	fixedp::loadbr<uint32_t>);
+	set(Sthbrx,	fixedp::storebr<uint16_t>);
+	set(Stwbrx,	fixedp::storebr<uint32_t>);
+	set(Lswi,	fixedp::lswi);
+	set(Lswx,	fixedp::lswx);
+	set(Stswi,	fixedp::stswi);
+	set(Stswx,	fixedp::stswx);
+	set(Add,	fixedp::addSub<false, false>);
+	set(Addc,	fixedp::addSub<false>);
+	set(Adde,	fixedp::addSubImmReg<false, 0, true>);
+	set(Addme,	fixedp::addSubImmReg<false, ~0ull, true>);
+	set(Addze,	fixedp::addSubImmReg<false, 0ull, true>);
+	set(Subf,	fixedp::addSub<true, false>);
+	set(Subfc,	fixedp::addSub<true, true>);
+	set(Subfe,	fixedp::addSubImmReg<true, 0, true>);
+	set(Subfme, fixedp::addSubImmReg<true, ~0ull, true>);
+	set(Subfze, fixedp::addSubImmReg<true, 0ull, true>);
+	set(Neg,	fixedp::neg);
+	set(Mullw,	fixedp::mul32<true, false, true>);
+	set(Mulld,	fixedp::mul64<true, false, true>);
+	set(Mulhw,	fixedp::mul32<true, true>);
+	set(Mulhwu,	fixedp::mul32<false, true>);
+	set(Mulhd,	fixedp::mul64<true, true>);
+	set(Mulhdu,	fixedp::mul64<false, true>);
+	set(Divw,	fixedp::div<true, true>);
+	set(Divwu,	fixedp::div<false, true>);
+	set(Divd,	fixedp::div<true, false>);
+	set(Divdu,	fixedp::div<false, false>);
+	set(And,	fixedp::logical < [](uint64_t s, uint64_t b) { return   s & b; } > );
+	set(Andc,	fixedp::logical < [](uint64_t s, uint64_t b) { return   s & ~b; } > );
+	set(Or,		fixedp::logical < [](uint64_t s, uint64_t b) { return   s | b; } > );
+	set(Orc,	fixedp::logical < [](uint64_t s, uint64_t b) { return   s | ~b; } > );
+	set(Xor,	fixedp::logical < [](uint64_t s, uint64_t b) { return   s ^ b; } > );
+	set(Nand,	fixedp::logical < [](uint64_t s, uint64_t b) { return ~(s & b); } > );
+	set(Nor,	fixedp::logical < [](uint64_t s, uint64_t b) { return ~(s | b); } > );
+	set(Eqv,	fixedp::logical < [](uint64_t s, uint64_t b) { return ~(s ^ b); } > );
+	set(Extsb,	fixedp::extendSign<int8_t>);
+	set(Extsh,	fixedp::extendSign<int16_t>);
+	set(Extsw,	fixedp::extendSign<int32_t>);
 	set(Cntlzw, fixedp::cntlzw);
 	set(Cntlzd, fixedp::cntlzd);
-	set(Slw, fixedp::slw);
-	set(Srw, fixedp::srw);
-	set(Sraw, fixedp::sraw);
-	set(Srawi, fixedp::srawi);
-	set(Sld, fixedp::sld);
-	set(Srd, fixedp::srd);
-	set(Srad, fixedp::srad);
-	set(Sradi, fixedp::sradi);
-	set(Mfspr, fixedp::mfspr);
-	set(Mtspr, fixedp::mtspr);
-	set(Mfcr, fixedp::mfcr);
-	set(Mtcrf, fixedp::mtcrf);
-	set(Mfocrf, fixedp::mfcr);
-	set(Mtocrf, fixedp::mtcrf);
-	set(Mcrxr, fixedp::mcrxr);
-	set(Sync, memory::sync);
-	set(Isync, memory::isync);
-	set(Lwarx, atomic::lwarx);
-	set(Ldarx, atomic::ldarx);
-	set(Stwcx, atomic::stwcx);
-	set(Stdcx, atomic::stdcx);
-	set(Dcbf, memory::cacheHint);
-	set(Dcbst, memory::cacheHint);
-	set(Dcbt, memory::cacheHint);
-	set(Dcbtst, memory::cacheHint);
-	set(Dcbz, fixedp::dcbz);
-	set(Icbi, memory::cacheHint);
-	set(Eciwx, misc::externalControl);
-	set(Ecowx, misc::externalControl);
-	set(Mftb, misc::mftb);
-	set(Eieio, memory::eieio);
-	set(Ldbrx, fixedp::ldbrx);
-	set(Stdbrx, fixedp::stdbrx);
-	set(Popcntb, fixedp::popcntb);
+	set(Slw,	fixedp::slw);
+	set(Srw,	fixedp::srw);
+	set(Sraw,	fixedp::sraw);
+	set(Srawi,	fixedp::srawi);
+	set(Sld,	fixedp::sld);
+	set(Srd,	fixedp::srd);
+	set(Srad,	fixedp::srad);
+	set(Sradi,	fixedp::sradi);
+	set(Mfspr,	fixedp::mfspr);
+	set(Mtspr,	fixedp::mtspr);
+	set(Mfcr,	fixedp::mfcr);
+	set(Mtcrf,	fixedp::mtcrf);
+	set(Mfocrf,	fixedp::mfcr);//TODO: WRONG FUNCTION!
+	set(Mtocrf,	fixedp::mtcrf);//TODO: WRONG FUNCTION!
+	set(Mcrxr,	fixedp::mcrxr);
+	set(Sync,	memory::sync);
+	set(Isync,	memory::isync);
+	set(Lwarx,	atomic::lwarx);
+	set(Ldarx,	atomic::ldarx);
+	set(Stwcx,	atomic::stwcx);
+	set(Stdcx,	atomic::stdcx);
+	set(Dcbf,	memory::cacheHint);
+	set(Dcbst,	memory::cacheHint);
+	set(Dcbt,	memory::cacheHint);
+	set(Dcbtst,	memory::cacheHint);
+	set(Dcbz,	fixedp::dcbz);
+	set(Icbi,	memory::cacheHint);
+	set(Eciwx,	misc::externalControl);
+	set(Ecowx,	misc::externalControl);
+	set(Mftb,	misc::mftb);
+	set(Eieio,	memory::eieio);
+	set(Ldbrx,	fixedp::loadbr<uint64_t>);
+	set(Stdbrx, fixedp::storebr<uint64_t>);
+	set(Popcntb,fixedp::popcntb);
 
 	return t;
 }
@@ -2632,7 +1670,7 @@ PPUCycle(
 	if (ppu.exitReq) {
 		return false;
 	}
-	
+
 	if (ppu.memAccess) {
 		printf("Invalid memory access!\n");
 		return false;

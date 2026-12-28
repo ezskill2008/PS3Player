@@ -1,334 +1,235 @@
 #include <PS3Player/LV2/Kernel/sys_cond.h>
-#include <PS3Player/LV2/Kernel/sys_mutex.h>
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
-#include <mutex>
-#include <unordered_map>
 
-constexpr uint64_t kMaxTimeoutUs{
-    30ull * 24 * 60 * 60 * 1000000
-};
+// Longer waits are clamped, so the chrono conversion can't overflow (30 days in us).
+constexpr uint64_t	kMaxCondTimeoutUs{ 30ull * 24 * 60 * 60 * 1000000 };
 
 struct CondWaiter {
-    std::condition_variable cv{};
-    uint32_t                threadId{};
-    int32_t                 priority{};
-    bool                    woken{ false };
+	std::condition_variable	cv{};
+	uint32_t				threadId{ 0 };
+	int32_t					priority{ 0 };
+	bool					woken{ false };
 };
 
-struct ConditionVariable {
-    std::mutex              lock{};
-    std::deque<CondWaiter*> waiters{};
-    sys_mutex_t             mutexId{};
-    uint32_t                activeWaiters{ 0 };
-    bool                    destroyed{ false };
+struct Cond {
+	std::mutex				lock{};			// protects everything below
+	std::deque<CondWaiter*>	waiters{};
+	sys_mutex_t				mutexId{ 0 };
+	uint32_t				protocol{ 0 };	// taken from the mutex
+	bool					destroyed{ false };
 };
 
-std::mutex gCondLock{};
-std::unordered_map<uint32_t, std::shared_ptr<ConditionVariable>> gConds{};
-uint32_t gCondNextId{ 1 };
+std::mutex											condLock{};
+std::unordered_map<uint32_t, std::shared_ptr<Cond>>	condObjects{};
+uint32_t											condNextId{ 1 };
 
-static std::shared_ptr<ConditionVariable>
-getCondition(sys_cond_t id) {
-    std::lock_guard lock{ gCondLock };
+static std::shared_ptr<Cond>
+getCond(sys_cond_t id) {
+	std::lock_guard lock{ condLock };
 
-    auto it{ gConds.find(id) };
-    return it != gConds.end() ? it->second : nullptr;
+	auto it{ condObjects.find(id) };
+	return it != condObjects.end() ? it->second : nullptr;
 }
 
-static CondWaiter*
-selectCondWaiter(ConditionVariable& cond) {
-    if (cond.waiters.empty())
-        return nullptr;
+// cond.lock must be held.
+static void
+wakeCondWaiter(Cond& cond, std::deque<CondWaiter*>::iterator it) {
+	CondWaiter* waiter{ *it };
+	cond.waiters.erase(it);
 
-    CondWaiter* waiter{ cond.waiters.front() };
-    cond.waiters.pop_front();
-
-    return waiter;
+	waiter->woken = true;
+	waiter->cv.notify_one();
 }
 
-// ---------------------------------------------------------------- sys_cond
+// cond.lock must be held and there must be at least one waiter.
+static std::deque<CondWaiter*>::iterator
+nextCondWaiter(Cond& cond) {
+	if (cond.protocol == 1) return cond.waiters.begin();	// FIFO
+
+	return std::min_element(
+		cond.waiters.begin(),
+		cond.waiters.end(),
+		[](const CondWaiter* a, const CondWaiter* b) {
+			return a->priority < b->priority;
+		});
+}
 
 int
 sys_cond_create(
-    PPUThread& thread,
-    be<sys_cond_t>* cond_id,
-    sys_mutex_t mutex_id,
-    sys_cond_attribute_t* attr) {
-
+	PPUThread& thread,
+	be<sys_cond_t>* cond_id,
+	sys_mutex_t mutex_id,
+	sys_cond_attribute_t* attr) {
 #if LV2_ENABLE_ARG_LOGGING
-    printf("sys_cond_create(mutex_id:%u)\n", mutex_id);
+	printf("sys_cond_create(mutex_id:%u)\n", mutex_id);
 #endif
+	if (!(cond_id && attr)) return CELL_EFAULT;
 
-    if (!cond_id || !attr || !mutex_id)
-        return CELL_EINVAL;
+	auto cond{ std::make_shared<Cond>() };
+	cond->mutexId = mutex_id;
 
-    GuestMem& mem{ *thread.guestMem };
+	if (!attachConditionVariable(mutex_id, cond->protocol)) return CELL_ESRCH;
 
-    if (!mem.IsCommitted(cond_id, sizeof(*cond_id)) ||
-        !mem.IsCommitted(attr, sizeof(*attr)))
-        return CELL_EFAULT;
+	sys_cond_t id{};
 
-    // Verify that the associated mutex exists and attach to it.
-    if (!attachConditionVariable(mutex_id))
-        return CELL_ESRCH;
+	{
+		std::lock_guard lock{ condLock };
 
-    auto cond{ std::make_shared<ConditionVariable>() };
-    cond->mutexId = mutex_id;
+		do {
+			id = condNextId++;
+		} while (id == 0 || condObjects.contains(id));
 
-    sys_cond_t id{};
+		condObjects.emplace(id, cond);
+	}
 
-    {
-        std::lock_guard lock{ gCondLock };
+	*cond_id = id;
 
-        do {
-            id = gCondNextId++;
-        } while (id == 0 || gConds.contains(id));
-
-        gConds.emplace(id, cond);
-    }
-
-    *cond_id = id;
-
-    return CELL_OK;
+	return CELL_OK;
 }
 
 int
 sys_cond_destroy(
-    PPUThread& thread,
-    sys_cond_t cond_id) {
-
+	PPUThread& thread,
+	sys_cond_t cond_id) {
 #if LV2_ENABLE_ARG_LOGGING
-    printf("sys_cond_destroy(cond_id:%u)\n", cond_id);
+	printf("sys_cond_destroy(cond_id:%u)\n", cond_id);
 #endif
+	sys_mutex_t mutexId{};
 
-    if (!cond_id)
-        return CELL_EINVAL;
+	{
+		std::lock_guard tableLock{ condLock };
 
-    std::shared_ptr<ConditionVariable> cond{};
+		auto it{ condObjects.find(cond_id) };
+		if (it == condObjects.end()) return CELL_ESRCH;
 
-    {
-        std::lock_guard tableLock{ gCondLock };
+		const std::shared_ptr<Cond> cond{ it->second };
+		std::lock_guard lock{ cond->lock };
 
-        auto it{ gConds.find(cond_id) };
-        if (it == gConds.end())
-            return CELL_ESRCH;
+		if (!cond->waiters.empty()) return CELL_EBUSY;
 
-        cond = it->second;
+		cond->destroyed = true;
+		mutexId = cond->mutexId;
+		condObjects.erase(it);
+	}
 
-        std::lock_guard lock{ cond->lock };
+	detachConditionVariable(mutexId);
 
-        if (cond->destroyed)
-            return CELL_ESRCH;
-
-        if (cond->activeWaiters != 0)
-            return CELL_EBUSY;
-
-        cond->destroyed = true;
-
-        gConds.erase(it);
-    }
-
-    // Release the reference held on the associated mutex.
-    detachConditionVariable(cond->mutexId);
-
-    return CELL_OK;
+	return CELL_OK;
 }
 
 int
 sys_cond_wait(
-    PPUThread& thread,
-    sys_cond_t cond_id,
-    uint64_t timeout) {
-
-    if (!cond_id)
-        return CELL_EINVAL;
-
-    {
-        uint32_t sp{ static_cast<uint32_t>(thread.reg.gpr[1]) };
-        printf("cond_wait CIA %08X LR %08llX\n", thread.cia, thread.reg.lr);
-
-        for (int i{ 0 }; i < 8; ++i) {
-            sp = static_cast<uint32_t>(thread.guestMem->Read64(sp));   // back chain
-            if (!sp || !thread.guestMem->IsCommitted(sp, 24)) break;
-            printf("  caller %08llX\n", thread.guestMem->Read64(sp + 16));
-        }
-
-        if (thread.cia == 0x00E98A90) {
-            GuestMem& mem{ *thread.guestMem };
-            const uint32_t h{ static_cast<uint32_t>(thread.reg.gpr[29]) };
-
-            printf("index %llu, base %08X, H %08X\n",
-                thread.reg.gpr[28], mem.Read32(0x00E9F898), h);
-            printf("H[4]=%08X H[16]=%08X H[20]=%08X H[30]=%02X\n",
-                mem.Read32(h + 4), mem.Read32(h + 16),
-                mem.Read32(h + 20), mem.Read8(h + 30));
-            fflush(nullptr);
-        }
-    }
-
-    auto cond{ getCondition(cond_id) };
-    if (!cond)
-        return CELL_ESRCH;
-
+	PPUThread& thread,
+	sys_cond_t cond_id,
+	uint64_t timeout) {
 #if LV2_ENABLE_ARG_LOGGING
-    printf(
-        "sys_cond_wait(thread:%u, cond:%u, mutex:%u)\n",
-        thread.threadId,
-        cond_id,
-        cond->mutexId);
+	printf("sys_cond_wait(cond_id:%u, timeout:%llu)\n", cond_id, timeout);
 #endif
+	auto cond{ getCond(cond_id) };
+	if (!cond) return CELL_ESRCH;
 
-    CondWaiter waiter{};
-    waiter.threadId = thread.threadId;
-    waiter.priority = static_cast<int32_t>(thread.threadPriority);
+	CondWaiter waiter{};
+	waiter.threadId = thread.threadId;
+	waiter.priority = static_cast<int32_t>(thread.threadPriority);
 
-    bool awakened{ true };
+	uint32_t	count{ 0 };
+	bool		signaled{ true };
 
-    {
-        std::unique_lock lock{ cond->lock };
+	{
+		std::unique_lock lock{ cond->lock };
 
-        if (cond->destroyed)
-            return CELL_ESRCH;
+		if (cond->destroyed) return CELL_ESRCH;
 
-        // Register BEFORE releasing the mutex.
-        // This prevents a signal from being lost between
-        // releasing the mutex and entering the wait queue.
-        cond->waiters.push_back(&waiter);
-        ++cond->activeWaiters;
+		// cond->lock is held until we sleep, so no signal can be lost in between.
+		const int result{ releaseMutexForWait(cond->mutexId, thread.threadId, count) };
+		if (result != CELL_OK) return result;
 
-        // Release the associated mutex.
-        const int unlockResult{
-            sys_mutex_unlock(thread, cond->mutexId)
-        };
+		cond->waiters.push_back(&waiter);
 
-        if (unlockResult != CELL_OK) {
-            std::erase(cond->waiters, &waiter);
-            return unlockResult;
-        }
+		const auto woken{ [&waiter]() { return waiter.woken; } };
 
-        // timeout == 0 means wait indefinitely.
-        if (timeout == 0) {
-            waiter.cv.wait(lock, [&waiter]() {
-                return waiter.woken;
-                });
-        }
-        else {
-            awakened = waiter.cv.wait_for(
-                lock,
-                std::chrono::microseconds{
-                    std::min(timeout, kMaxTimeoutUs)
-                },
-                [&waiter]() {
-                    return waiter.woken;
-                });
-        }
+		if (timeout == 0) {
+			waiter.cv.wait(lock, woken);
+		}
+		else if (!waiter.cv.wait_for(lock,
+			std::chrono::microseconds{ std::min(timeout, kMaxCondTimeoutUs) }, woken)) {
+			std::erase(cond->waiters, &waiter);
+			signaled = false;
+		}
+	}
 
-        if (!awakened) {
-            // Signal and timeout are serialized by cond->lock.
-            auto it{
-                std::find(
-                    cond->waiters.begin(),
-                    cond->waiters.end(),
-                    &waiter)
-            };
+	// The mutex is owned again on return, also after a timeout.
+	reacquireMutexAfterWait(cond->mutexId, thread.threadId, waiter.priority, count);
 
-            if (it != cond->waiters.end()) {
-                cond->waiters.erase(it);
-            }
-            else {
-                // A signal already selected this waiter.
-#if LV2_ENABLE_ARG_LOGGING
-                printf(
-                    "COND WAKE: thread:%u, cond:%u\n",
-                    thread.threadId,
-                    cond_id);
-#endif
-                awakened = true;
-            }
-        }
-    }
-
-    // Always reacquire the associated mutex before returning.
-    const int lockResult{
-        sys_mutex_lock(thread, cond->mutexId, 0)
-    };
-
-    {
-        std::lock_guard lock{ cond->lock };
-        --cond->activeWaiters;
-    }
-
-    if (lockResult != CELL_OK)
-        return lockResult;
-
-    return awakened ? CELL_OK : CELL_ETIMEDOUT;
+	return signaled ? CELL_OK : CELL_ETIMEDOUT;
 }
 
 int
 sys_cond_signal(
-    PPUThread& thread,
-    sys_cond_t cond_id) {
-
-    if (!cond_id)
-        return CELL_EINVAL;
-
-    auto cond{ getCondition(cond_id) };
-    if (!cond)
-        return CELL_ESRCH;
-
+	PPUThread& thread,
+	sys_cond_t cond_id) {
 #if LV2_ENABLE_ARG_LOGGING
-    printf(
-        "sys_cond_signal(thread:%u, cond:%u, waiters:%zu)\n",
-        thread.threadId,
-        cond_id,
-        cond->waiters.size());
+	printf("sys_cond_signal(cond_id:%u)\n", cond_id);
 #endif
+	auto cond{ getCond(cond_id) };
+	if (!cond) return CELL_ESRCH;
 
-    std::lock_guard lock{ cond->lock };
+	std::lock_guard lock{ cond->lock };
 
-    if (cond->destroyed)
-        return CELL_ESRCH;
+	if (cond->destroyed) return CELL_ESRCH;
 
-    if (CondWaiter* waiter{ selectCondWaiter(*cond) }; waiter) {
-        waiter->woken = true;
-        waiter->cv.notify_one();
-    }
+	if (!cond->waiters.empty()) wakeCondWaiter(*cond, nextCondWaiter(*cond));
 
-    return CELL_OK;
+	return CELL_OK;
 }
 
 int
 sys_cond_signal_all(
-    PPUThread& thread,
-    sys_cond_t cond_id) {
-
+	PPUThread& thread,
+	sys_cond_t cond_id) {
 #if LV2_ENABLE_ARG_LOGGING
-    printf("sys_cond_signal_all(cond_id:%u)\n", cond_id);
+	printf("sys_cond_signal_all(cond_id:%u)\n", cond_id);
 #endif
+	auto cond{ getCond(cond_id) };
+	if (!cond) return CELL_ESRCH;
 
-    if (!cond_id)
-        return CELL_EINVAL;
+	std::lock_guard lock{ cond->lock };
 
-    auto cond{ getCondition(cond_id) };
-    if (!cond)
-        return CELL_ESRCH;
+	if (cond->destroyed) return CELL_ESRCH;
 
-    std::lock_guard lock{ cond->lock };
+	while (!cond->waiters.empty()) wakeCondWaiter(*cond, nextCondWaiter(*cond));
 
-    if (cond->destroyed)
-        return CELL_ESRCH;
+	return CELL_OK;
+}
 
-    while (!cond->waiters.empty()) {
-        CondWaiter* waiter{ selectCondWaiter(*cond) };
+int
+sys_cond_signal_to(
+	PPUThread& thread,
+	sys_cond_t cond_id,
+	uint32_t thread_id) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_cond_signal_to(cond_id:%u, thread:%u)\n", cond_id, thread_id);
+#endif
+	auto cond{ getCond(cond_id) };
+	if (!cond) return CELL_ESRCH;
 
-        waiter->woken = true;
-        waiter->cv.notify_one();
-    }
+	std::lock_guard lock{ cond->lock };
 
-    return CELL_OK;
+	if (cond->destroyed) return CELL_ESRCH;
+
+	auto it{ std::find_if(
+		cond->waiters.begin(),
+		cond->waiters.end(),
+		[thread_id](const CondWaiter* w) { return w->threadId == thread_id; }) };
+
+	if (it == cond->waiters.end()) return CELL_EPERM;	// not waiting on this cond
+
+	wakeCondWaiter(*cond, it);
+
+	return CELL_OK;
 }

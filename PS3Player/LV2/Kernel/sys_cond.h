@@ -5,9 +5,11 @@
 typedef uint32_t sys_cond_t;
 
 typedef struct sys_cond_attribute_t {
+	be<uint32_t>	pshared;
+	be<int32_t>		flags;
+	be<uint64_t>	ipc_key;
+	be<uint64_t>	name;
 } sys_cond_attribute_t;
-
-UNTESTED("Have been hit but not sure if correct")
 
 int sys_cond_create(
 	PPUThread& thread,
@@ -21,7 +23,7 @@ int sys_cond_destroy(
 
 int sys_cond_wait(
 	PPUThread& thread,
-	sys_cond_t cond_id, 
+	sys_cond_t cond_id,
 	uint64_t timeout);
 
 int sys_cond_signal(
@@ -32,6 +34,7 @@ int sys_cond_signal_all(
 	PPUThread& thread,
 	sys_cond_t cond_id);
 
-//int sys_cond_signal_to(
-//	sys_cond_t cond_id, 
-//	sys_ppu_thread_t thread);
+int sys_cond_signal_to(
+	PPUThread& thread,
+	sys_cond_t cond_id,
+	uint32_t thread_id);

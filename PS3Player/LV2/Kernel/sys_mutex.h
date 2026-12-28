@@ -93,8 +93,23 @@ int sys_mutex_unlock(
     PPUThread& thread,
     sys_mutex_t mutex_id);
 
+// Also returns the mutex protocol, which decides the wake order of the cond.
 bool attachConditionVariable(
-    sys_mutex_t mutex_id);
+    sys_mutex_t mutex_id,
+    uint32_t& protocol);
 
 void detachConditionVariable(
     sys_mutex_t mutex_id);
+
+// Releases every recursion level and returns it in 'count'.
+int releaseMutexForWait(
+    sys_mutex_t mutex_id,
+    uint32_t threadId,
+    uint32_t& count);
+
+// Blocks until the mutex is owned again, then restores the recursion level.
+void reacquireMutexAfterWait(
+    sys_mutex_t mutex_id,
+    uint32_t threadId,
+    int32_t priority,
+    uint32_t count);

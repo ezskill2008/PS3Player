@@ -20,10 +20,16 @@ sys_process_getpid(
 
 int
 sys_process_is_spu_lock_line_reservation_address(
-	PPUThread& thread, 
-	void* addr, 
+	PPUThread& thread,
+	void* addr,
 	uint64_t flags) {
-	return thread.guestMem->IsSpuReservationAddress(thread.guestMem->ToGuest(addr), flags);
+	if (!flags || (flags & ~3ull)) return CELL_EINVAL;
+
+	// 0xD0000000 is the stack area, which SPUs can't reserve
+	if ((thread.guestMem->ToGuest(addr) >> 28) == 0xD || !thread.guestMem->IsCommitted(addr, 1))
+		return CELL_EPERM;
+
+	return CELL_OK;
 }
 
 void

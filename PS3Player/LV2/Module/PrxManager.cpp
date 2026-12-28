@@ -715,6 +715,23 @@ PRXManager::UnregisterHLELibrary(
 	return UnregisterLibrary(it->second);
 }
 
+ModuleId
+PRXManager::LoadHleModule(
+	const std::string& name) {
+	if (const auto existing{ FindModule(name) }) return *existing;
+
+	auto module{ std::make_unique<ModuleInfo>() };
+	module->id = allocateModuleID();
+	module->name = name;
+	module->type = ModuleType::HLE;
+	module->state = ModuleState::Linked;
+
+	const ModuleId id{ module->id };
+	mModules.emplace(id, std::move(module));
+
+	return id;
+}
+
 PrxStatus
 PRXManager::LinkModule(
 	ModuleId id,

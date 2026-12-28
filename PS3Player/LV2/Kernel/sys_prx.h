@@ -26,6 +26,15 @@ typedef struct sys_prx_register_module_option_t {
 typedef struct sys_prx_library_t {
 } sys_prx_library_t;
 
+typedef struct sys_prx_get_module_list_t {
+	be<uint64_t> size;
+	be<uint32_t> pad;
+	be<uint32_t> max;
+	be<uint32_t> count;
+	be<uint32_t> idlist;
+	be<uint32_t> levellist;
+} sys_prx_get_module_list_t;
+
 int sys_prx_stub_462(
 	PPUThread& thread,
 	uint8_t* block);
@@ -64,3 +73,8 @@ int sys_prx_register_library(
 	PPUThread& thread,
 	sys_prx_id_t id,
 	sys_prx_library_t* library_ptr);
+
+int sys_prx_get_module_list(
+	PPUThread& thread,
+	uint64_t flags,
+	sys_prx_get_module_list_t* pInfo);

@@ -75,6 +75,9 @@
     <ClCompile Include="LV2\Kernel\sys_cond.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="LV2\Kernel\sys_semaphore.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="LV2\Kernel\sys_timer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -105,10 +108,13 @@
     <ClCompile Include="Emu\Module\Nid.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Prx\libsysutil\Src\SysUtil.cpp">
+    <ClCompile Include="Prx\libsysutil.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Emu\HLE\RegisterHLE.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LV2\Kernel\sys_spu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -179,6 +185,9 @@
     <ClInclude Include="LV2\Kernel\sys_cond.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_semaphore.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="LV2\Kernel\sys_timer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -212,13 +221,22 @@
     <ClInclude Include="Emu\Module\Nid.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Prx\libsysutil\Include\SysUtil.h">
+    <ClInclude Include="Prx\libsysutil.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\FuncWrapper.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Emu\HLE\RegisterHLE.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Prx\libsysutil\cxml.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LV2\Kernel\sys_spu.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Emu\VecHelpers.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

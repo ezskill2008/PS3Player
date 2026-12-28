@@ -330,6 +330,22 @@ popMutexWaiter(Mutex& mutex) {
 	return waiter;
 }
 
+// mutex.lock must be held. Frees the mutex or hands it to the next waiter.
+static void
+releaseOwnership(Mutex& mutex) {
+	mutex.count = 0;
+	mutex.owner = 0;
+
+	if (mutex.waiters.empty()) return;
+
+	// Direct handoff: the waiter owns the mutex before it even wakes.
+	LwWaiter* waiter{ popMutexWaiter(mutex) };
+	mutex.owner = waiter->threadId;
+	mutex.count = 1;
+	waiter->woken = true;
+	waiter->cv.notify_one();
+}
+
 int
 sys_mutex_create(
 	PPUThread& thread,
@@ -463,26 +479,16 @@ sys_mutex_unlock(
 	if (mutex->destroyed) return CELL_ESRCH;
 	if (mutex->count == 0 || mutex->owner != thread.threadId) return CELL_EPERM;
 
-	if (--mutex->count) return CELL_OK;
-
-	if (mutex->waiters.empty()) {
-		mutex->owner = 0;
-		return CELL_OK;
-	}
-
-	// Direct handoff: the waiter owns the mutex before it even wakes.
-	LwWaiter* waiter{ popMutexWaiter(*mutex) };
-	mutex->owner = waiter->threadId;
-	mutex->count = 1;
-	waiter->woken = true;
-	waiter->cv.notify_one();
+	if (mutex->count > 1) --mutex->count;
+	else releaseOwnership(*mutex);
 
 	return CELL_OK;
 }
 
 bool
 attachConditionVariable(
-	sys_mutex_t mutex_id) {
+	sys_mutex_t mutex_id,
+	uint32_t& protocol) {
 	std::lock_guard tableLock{ mtxLock };
 
 	auto it{ mtxObjects.find(mutex_id) };
@@ -494,6 +500,7 @@ attachConditionVariable(
 	if (mutex.destroyed) return false;
 
 	++mutex.condRefs;
+	protocol = mutex.protocol;
 	return true;
 }
 
@@ -507,4 +514,49 @@ detachConditionVariable(
 
 	if (mutex->condRefs)
 		--mutex->condRefs;
+}
+
+int
+releaseMutexForWait(
+	sys_mutex_t mutex_id,
+	uint32_t threadId,
+	uint32_t& count) {
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return CELL_ESRCH;
+
+	std::lock_guard lock{ mutex->lock };
+
+	if (mutex->count == 0 || mutex->owner != threadId) return CELL_EPERM;
+
+	count = mutex->count;
+	releaseOwnership(*mutex);
+
+	return CELL_OK;
+}
+
+void
+reacquireMutexAfterWait(
+	sys_mutex_t mutex_id,
+	uint32_t threadId,
+	int32_t priority,
+	uint32_t count) {
+	// Can't be destroyed: the condition variable still holds a reference.
+	auto mutex{ getMutex(mutex_id) };
+	if (!mutex) return;
+
+	LwWaiter waiter{};
+	waiter.threadId = threadId;
+	waiter.priority = priority;
+
+	std::unique_lock lock{ mutex->lock };
+
+	if (mutex->count == 0) {
+		mutex->owner = threadId;
+	}
+	else {
+		mutex->waiters.push_back(&waiter);
+		waiter.cv.wait(lock, [&waiter]() { return waiter.woken; });
+	}
+
+	mutex->count = count;
 }

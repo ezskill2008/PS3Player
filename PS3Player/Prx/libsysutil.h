@@ -47,6 +47,9 @@
 
 typedef void (*sysutilCallback)(uint64_t status, uint64_t param, void* usrdata);
 
+int cellSysutilCheckCallback(
+	PPUThread& thread);
+
 int cellSysutilRegisterCallback(
 	PPUThread& thread,
 	int32_t slot,
