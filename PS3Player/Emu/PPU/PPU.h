@@ -2,6 +2,7 @@
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
 #include <PS3Player/LV2/Memory/GuestMem.h>
 #include <PS3Player/LV2/Kernel/SysTypes.h>
+#include <PS3Player/Emu/VecHelpers.h>
 
 #include <bit>
 
@@ -10,12 +11,6 @@ class Process;
 struct PPUTraceEntry {
 	uint32_t	cia{ 0 };
 	uint32_t	raw{ 0 };
-};
-
-// A VMX register, stored as one little-endian 128-bit value: b[15] is guest byte 0.
-// Lanes then have host endianness, so arithmetic works on them directly.
-struct alignas(16) Vr {
-	uint8_t b[16]{};
 };
 
 struct PPURegisters {

@@ -888,26 +888,6 @@ void stswi(PPUThread& ppu) { moveString(ppu, baseEa(ppu), nbCount(ppu), true); }
 void lswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), false); }
 void stswx(PPUThread& ppu) { moveString(ppu, indexedEa(ppu), static_cast<uint32_t>(ppu.reg.xer & 0x7F), true); }
 
-void
-ldbrx(PPUThread& ppu) {
-	const uint32_t ea{ indexedEa(ppu) };
-	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-	ppu.reg.gpr[ppu.inst.rd.Get()] = _byteswap_uint64(ppu.guestMem->Read64(ea));
-}
-
-void
-stdbrx(PPUThread& ppu) {
-	const uint32_t ea{ indexedEa(ppu) };
-	if (!ppu.guestMem->IsCommitted(ea, sizeof(uint64_t))) {
-		ppu.memAccess = 1;
-		return;
-	}
-	ppu.guestMem->Write64(ea, _byteswap_uint64(ppu.reg.gpr[ppu.inst.rs.Get()]));
-}
-
 // The Cell PPU's cache block is 128 bytes.
 void
 dcbz(PPUThread& ppu) {

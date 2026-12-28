@@ -1,6 +1,10 @@
 #pragma once
 #include <PS3Player/Emu/PPU/PPU.h>
 
+struct alignas(16) Vr {
+	uint8_t b[16]{};
+};
+
 namespace vec {
 template<typename T, typename Reg>
 constexpr int kCount{ static_cast<int>(sizeof(Reg) / sizeof(T)) };
@@ -33,5 +37,12 @@ void
 binary(Reg& d, Reg a, Reg b, F f) {
 	for (int i{ 0 }; i < kCount<T, Reg>; ++i)
 		set<T>(d, i, static_cast<T>(f(get<T>(a, i), get<T>(b, i))));
+}
+
+template<typename T, typename Reg, typename F>
+void
+ternary(Reg& d, Reg a, Reg b, Reg c, F f) {
+	for (int i{ 0 }; i < kCount<T>; ++i)
+		set<T>(d, i, static_cast<T>(f(get<T>(a, i), get<T>(b, i), get<T>(c, i))));
 }
 }

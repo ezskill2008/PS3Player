@@ -152,6 +152,8 @@
     <ClCompile Include="Emu\Emu.cpp" />
     <ClCompile Include="Emu\HLE\RegisterHLE.cpp" />
     <ClCompile Include="Emu\Module\Nid.cpp" />
+    <ClCompile Include="Emu\SPU\SPU.cpp" />
+    <ClCompile Include="Emu\SPU\SPUMemory.cpp" />
     <ClCompile Include="LV2\Kernel\sys_cond.cpp" />
     <ClCompile Include="LV2\Kernel\sys_semaphore.cpp" />
     <ClCompile Include="LV2\Kernel\sys_dbg.cpp" />
@@ -186,6 +188,9 @@
     <ClInclude Include="DissAsm\PrxDump.h" />
     <ClInclude Include="Emu\Emu.h" />
     <ClInclude Include="Emu\FuncWrapper.h" />
+    <ClInclude Include="Emu\SPU\SPUInstructions.h" />
+    <ClInclude Include="Emu\SPU\SPU.h" />
+    <ClInclude Include="Emu\SPU\SPUMemory.h" />
     <ClInclude Include="Emu\VecHelpers.h" />
     <ClInclude Include="Emu\HLE\RegisterHLE.h" />
     <ClInclude Include="Emu\Module\Nid.h" />
