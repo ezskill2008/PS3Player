@@ -86,17 +86,19 @@ sys_mmapper_allocate_shared_memory(
     printf("sys_mmapper_allocate_shared_memory(%llu)\n", size);
 #endif
 
-    const uint64_t page{
+    const uint64_t align{
         (flags & SYS_MEMORY_PAGE_SIZE_64K)
             ? 0x10000ull
             : 0x100000ull
     };
 
-    if (!size || size % page || size > 0x10000000ull)
+    if (!size || size % align || size > 0x10000000ull)
         return CELL_EINVAL;
 
     if (!thread.guestMem->IsCommitted(memId, sizeof(sys_memory_t)))
         return CELL_EFAULT;
+
+    //////////////
 
     HANDLE section{
         CreateFileMappingW(
@@ -305,17 +307,7 @@ sys_memory_allocate(
     printf("sys_memory_allocate(%zu)\n", size);
 #endif
 
-    GuestMem& mem{ *thread.guestMem };
-
-    if (!size || size > UINT32_MAX)
-        return CELL_EINVAL;
-
-    if (!mem.IsCommitted(alloc_addr, sizeof(uint32_t)))
-        return CELL_EFAULT;
-
-    const uint32_t allocSize{
-        static_cast<uint32_t>(size)
-    };
+    if (!thread.mem.IsCommitted(alloc_addr, sizeof(uint32_t))) return CELL_EFAULT;
 
     const uint32_t align{
         (flags & SYS_MEMORY_PAGE_SIZE_64K)
@@ -323,77 +315,25 @@ sys_memory_allocate(
             : GuestMem::kMemoryAlign1M
     };
 
-    const uint32_t addr{
-        mem.ReservePages(allocSize, align)
-    };
+    addr_t addr{};
+    const int r{ thread.kernel.mMemory.MemAllocate(size, align, addr) };
+    if (r != CELL_OK) return r;
 
-    if (!addr)
-        return CELL_ENOMEM;
-
-    if (!mem.CommitPages(addr, allocSize)) {
-        mem.ReleasePages(addr, allocSize);
-        return CELL_ENOMEM;
-    }
-
-    {
-        std::lock_guard lock{ gMutex };
-
-        gMemAllocations.emplace(
-            addr,
-            allocation{ addr, allocSize }
-        );
-    }
-
-    *alloc_addr = addr;
+    *alloc_addr = addr.guestAddr;
 
     return CELL_OK;
 }
 
-
 int
 sys_memory_free(
     PPUThread& thread,
-    void* start_addr) {
-
-    const uint32_t addr{
-        thread.guestMem->ToGuest(start_addr)
-    };
+    uint32_t start_addr) {
 
 #if LV2_ENABLE_ARG_LOGGING
-    printf("sys_memory_free(%08X)\n", addr);
+    printf("sys_memory_free(%08X)\n", start_addr);
 #endif
 
-    if (!start_addr)
-        return CELL_EINVAL;
-
-    std::lock_guard lock{ gMutex };
-
-    auto it{ gMemAllocations.find(addr) };
-
-    if (it == gMemAllocations.end())
-        return CELL_EINVAL;
-
-    // Shared mappings must be unmapped through mmapper.
-    {
-        std::lock_guard mmLock{ gMmLock };
-
-        if (gMmMappings.contains(addr))
-            return CELL_EINVAL;
-    }
-
-    const allocation alloc{ it->second };
-
-    GuestMem& mem{ *thread.guestMem };
-
-    if (!mem.DecommitPages(alloc.start, alloc.size))
-        return CELL_EINVAL;
-
-    if (!mem.ReleasePages(alloc.start, alloc.size))
-        return CELL_EINVAL;
-
-    gMemAllocations.erase(it);
-
-    return CELL_OK;
+    return thread.kernel.mMemory.MemFree(start_addr);
 }
 
 /////////////////////// FINAL //////////////////////////////////
@@ -407,7 +347,7 @@ sys_memory_container_create(
     
     sys_memory_container_t id{};
 
-    const int r{ thread.kernel.mMemory.MemContainerCreate(&id, yield_size) };
+    const int r{ thread.kernel.mMemory.MemContainerCreate(id, yield_size) };
 
     if (r == CELL_OK) {
         *cid = id;

@@ -35,7 +35,7 @@ public:
 	bool StartModules();
 
 	Emulator&		mEmu;
-	GuestMem		mMemory{};
+	GuestMem&		mMemory{ mEmu.mKernel.mMemory.GetMemory() };
 	SysProcessParam	mProcParams{};
 	uint32_t		mNextPrxAddr{ kPrxBase };
 	TlsTemplate		mTlsTemplate{};
@@ -49,6 +49,7 @@ public:
 private:
 	bool loadElfProgram(const char* guestPath,
 		std::vector<uint8_t>& elf);
+
 	bool applyPrxRelocs(StreamReader& reader,
 		const Elf64_Phdr& phdr,
 		const std::vector<uint32_t>& segs);

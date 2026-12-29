@@ -3,7 +3,9 @@
 #include <PS3Player/LV2/Memory/GuestMem.h>
 
 #include <mutex>
+#include <map>
 
+typedef uint32_t sys_memory_t;
 typedef uint32_t sys_memory_container_t;
 
 struct MemoryContainer {
@@ -14,7 +16,7 @@ struct MemoryContainer {
         return totalSize - usedSize;
     }
 
-    bool Allocate(uint64_t psize) {
+    bool TryAllocate(uint64_t psize) {
         if (psize > Available()) return false;
         
         usedSize += psize;
@@ -32,22 +34,68 @@ struct MemoryContainer {
     }
 };
 
+struct SharedMemoryObj {
+    sys_memory_container_t  cid{};
+    HANDLE                  section{};
+    uint64_t                key{};
+    uint64_t                size{};
+    uint32_t                mapCount{};
+    addr_t                  address{};
+};
+
+struct Allocation {
+    sys_memory_container_t  cid{};
+    uint32_t                start{};
+    uint32_t                size{};
+};
+
 class MemoryManager {
 public:
+    MemoryManager();
+
 	int VmMemoryMap(
         uint64_t vsize,
         uint64_t psize,
         sys_memory_container_t cid,
         uint64_t flags,
         uint64_t policy,
-        addr_t* addr);
+        addr_t& addr);
+
+    int MMapperAllocateSharedMemory(
+        uint64_t shMemKey,
+        uint64_t size,
+        uint64_t align,
+        sys_memory_t& id);
+
+    int MMapperAllocateSharedMemoryFromContainer(
+        uint64_t size,
+        sys_memory_container_t cid,
+        uint64_t align,
+        sys_memory_t& id);
+
+    int MMapperFreeSharedMemory(
+        addr_t addr);
 
     int MemContainerCreate(
-        sys_memory_container_t* cid,
+        sys_memory_container_t& cid,
         uint64_t yieldSize);
 
     int MemContainerDestroy(
         sys_memory_container_t cid);
+
+    int MemAllocate(
+        uint64_t size,
+        uint64_t align,
+        addr_t& addr);
+
+    int MemAllocateFromContainer(
+        uint64_t size,
+        sys_memory_container_t cid,
+        uint64_t align,
+        addr_t& addr);
+
+    int MemFree(
+        addr_t addr);
 
 	GuestMem& GetMemory();
 
@@ -59,5 +107,9 @@ private:
 	GuestMem	                            mMemory{};
     KernelObjectStorage<MemoryContainer>    mMemContainers{};
     MemoryContainer                         mDefaultContainer{ 0x10000000 };
+    std::map<uint32_t, Allocation>          mMemAllocations{};
     std::mutex                              mMcLock{};
+
+    KernelObjectStorage<SharedMemoryObj>    mSharedMemObjs{};
+    std::mutex                              mMmLock{};
 };

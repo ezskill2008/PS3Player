@@ -15,9 +15,6 @@ Process::~Process() {
 
 bool
 Process::Init() {
-	bool result{ mMemory.Initialize() };
-	if (!result) return false;
-
 	mPPU.process = this;
 	mPPU.guestMem = &mMemory;
 

@@ -7,8 +7,6 @@
 
 TODO("FILE: Very rough implementation!")
 
-typedef uint32_t sys_memory_t;
-
 struct sys_memory_info_t {
 	be<uint32_t>	total_user_memory;
 	be<uint32_t>	available_user_memory;
@@ -54,7 +52,7 @@ int sys_memory_allocate(
 
 int sys_memory_free(
 	PPUThread& thread,
-	void* start_addr);
+	uint32_t start_addr);
 
 /////////////////////// FINAL //////////////////////////////////
 
