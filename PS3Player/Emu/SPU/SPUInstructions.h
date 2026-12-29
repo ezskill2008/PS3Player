@@ -19,6 +19,7 @@ union SpuInstField {
 	PpcBits<25, 31, uint32_t>	rc;
 	PpcBits<4, 10, uint32_t>	rtrrr;
 
+	PpcBits<10, 17, uint32_t>	i8;		// cflts, cfltu, csflt, cuflt
 	PpcBits<11, 17, int8_t>		i7;
 	PpcBits<8, 17, int16_t>		i10;
 	PpcBits<9, 24, int16_t>		i16;

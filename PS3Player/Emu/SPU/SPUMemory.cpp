@@ -1,5 +1,7 @@
 #include <PS3Player/Emu/SPU/SPUMemory.h>
 
+#include <algorithm>
+
 SpuLocalStorage::SpuLocalStorage() {
 	mMemory = std::make_unique<uint8_t[]>(kLocalStorageSize);
 }
@@ -13,7 +15,9 @@ SpuLocalStorage::Read128(
 	if (!ValidateAccess()) return {};
 	
 	Vr value{};
-	memcpy(&value.b[0], mMemory.get() + (addr & 0x3FFF0), 16);
+	// Local storage is big endian, Vr keeps guest byte 0 in b[15].
+	const uint8_t* src{ mMemory.get() + (addr & 0x3FFF0) };
+	std::reverse_copy(src, src + 16, value.b);
 	
 	return value;
 }
@@ -24,5 +28,5 @@ SpuLocalStorage::Write128(
 	const Vr& value) const {
 	if (!ValidateAccess()) return;
 
-	memcpy(mMemory.get() + (addr & 0x3FFF0), &value.b[0], 16);
+	std::reverse_copy(value.b, value.b + 16, mMemory.get() + (addr & 0x3FFF0));
 }
