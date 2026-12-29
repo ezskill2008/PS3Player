@@ -38,15 +38,19 @@ struct SharedMemoryObj {
     sys_memory_container_t  cid{};
     HANDLE                  section{};
     uint64_t                key{};
-    uint64_t                size{};
     uint32_t                mapCount{};
+    GuestMemoryRange        range{};
+};
+
+struct SharedMemoryMapping {
+    sys_memory_t            memoryId{};
     addr_t                  address{};
+    uint32_t                size{};
 };
 
 struct Allocation {
+    GuestMemoryRange        range{};
     sys_memory_container_t  cid{};
-    uint32_t                start{};
-    uint32_t                size{};
 };
 
 class MemoryManager {
@@ -60,6 +64,15 @@ public:
         uint64_t flags,
         uint64_t policy,
         addr_t& addr);
+
+    int MMapperAllocateAddress(
+        uint64_t size,
+        uint64_t flags,
+        uint64_t align,
+        addr_t& addr);
+
+    int MMapperFreeAddress(
+        addr_t addr);
 
     int MMapperAllocateSharedMemory(
         uint64_t shMemKey,
@@ -75,6 +88,23 @@ public:
 
     int MMapperFreeSharedMemory(
         addr_t addr);
+
+    int MMapperMapSharedMemory(
+        addr_t addr,
+        sys_memory_t memId,
+        uint64_t flags);
+
+    int MMapperUnMapSharedMemory(
+        addr_t addr,
+        sys_memory_t* memId);
+
+    int MMapperChangeAccessRight(
+        addr_t addr,
+        uint64_t flags);
+
+    //int MMapperEnablePageFaultNotification(
+    //    addr_t addr,
+    //    event_queue);
 
     int MemContainerCreate(
         sys_memory_container_t& cid,
@@ -110,6 +140,8 @@ private:
     std::map<uint32_t, Allocation>          mMemAllocations{};
     std::mutex                              mMcLock{};
 
-    KernelObjectStorage<SharedMemoryObj>    mSharedMemObjs{};
-    std::mutex                              mMmLock{};
+    KernelObjectStorage<SharedMemoryObj>            mSharedMemObjs{};
+    std::map<addr_t, GuestMemoryRange>              mMmReservations{};
+    std::unordered_map<addr_t, SharedMemoryMapping> mMappings{};
+    std::mutex                                      mMmLock{};
 };

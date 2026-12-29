@@ -13,6 +13,13 @@ enum class PageState : uint8_t {
 	Shared		// section view mapped here
 };
 
+struct GuestMemoryRange {
+	addr_t		address{};
+	uint64_t	size{};
+	uint64_t	alignment{};
+	uint64_t	flags{};
+};
+
 class GuestMem {
 public:
 	constexpr static uint64_t	kSize{ 1ull << 32 };

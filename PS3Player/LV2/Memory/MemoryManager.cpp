@@ -29,6 +29,43 @@ MemoryManager::VmMemoryMap(
 }
 
 int
+MemoryManager::MMapperAllocateAddress(
+	uint64_t size, 
+	uint64_t flags, 
+	uint64_t align, 
+	addr_t& addr) {
+	if (!(size && size < 0x10000000)) return CELL_EINVAL;
+	if (!(align == GuestMem::kMemoryAlign64K || align == GuestMem::kMemoryAlign1M)) return CELL_EINVAL;
+
+	std::lock_guard lock{ mMmLock };
+
+	GuestMemoryRange range{};
+	range.address = mMemory.ReserveArea(static_cast<uint32_t>(size), static_cast<uint32_t>(align));
+	range.size = size;
+	range.alignment = align;
+	range.flags = flags;
+
+	mMmReservations.try_emplace(range.address, range);
+
+	return CELL_OK;
+}
+
+int
+MemoryManager::MMapperFreeAddress(
+	addr_t addr) {
+	auto reservation{ mMmReservations.find(addr) };
+	if (reservation == mMmReservations.end()) return CELL_ESRCH;
+	if(mMappings.count(addr)) return CELL_EBUSY;
+
+	const GuestMemoryRange& range{ reservation->second };
+	
+	mMemory.FreeArea(range.address.guestAddr, range.size);
+	mMmReservations.erase(addr);
+
+	return CELL_OK;
+}
+
+int
 MemoryManager::MMapperAllocateSharedMemory(
 	uint64_t shMemKey, 
 	uint64_t size, 
@@ -41,7 +78,8 @@ MemoryManager::MMapperAllocateSharedMemory(
 	obj->cid = 0;
 	obj->section = section;
 	obj->key = shMemKey;
-	obj->size = size;
+	obj->range.size = size;
+	obj->range.alignment = align;
 
 	std::lock_guard lock{ mMmLock };
 
@@ -67,7 +105,8 @@ MemoryManager::MMapperAllocateSharedMemoryFromContainer(
 	auto obj{ std::make_shared<SharedMemoryObj>() };
 	obj->cid = cid;
 	obj->section = section;
-	obj->size = size;
+	obj->range.size = size;
+	obj->range.alignment = align;
 
 	std::lock_guard lock{ mMmLock };
 
@@ -88,6 +127,8 @@ MemoryManager::MMapperAllocateSharedMemoryFromContainer(
 int
 MemoryManager::MMapperFreeSharedMemory(
 	addr_t addr) {
+
+
 	return 0;
 }
 
@@ -104,7 +145,7 @@ MemoryManager::MemContainerCreate(
 
 	cid = mMemContainers.Add(container);
 
-	return CELL_OK;;
+	return CELL_OK;
 }
 
 int
@@ -124,31 +165,6 @@ MemoryManager::MemAllocate(
 	uint64_t align,
 	addr_t& addr) {
 	return MemAllocateFromContainer(size, 0, align, addr);
-}
-
-int
-MemoryManager::MemFree(
-	addr_t addr) {
-	if (!addr.guestAddr) return CELL_EINVAL;
-
-	std::lock_guard lock{ mMcLock };
-	const auto& pair{ mMemAllocations.find(addr.guestAddr) };
-	if (pair == mMemAllocations.end()) return CELL_ESRCH;
-
-	//TODO: If mmapper mappings contains(addr.guestAddr) return CELL_EINVAL;
-
-	const Allocation alloc{ pair->second };
-	MemoryContainer container{};
-	if (alloc.cid == 0) container = mDefaultContainer;
-	else {
-		container = *GetMemContainer(alloc.cid);
-	}
-
-	container.Free(alloc.size);
-	mMemory.Free(alloc.start, alloc.size);
-	mMemAllocations.erase(pair);
-
-	return CELL_OK;
 }
 
 int
@@ -187,11 +203,39 @@ MemoryManager::MemAllocateFromContainer(
 	mMemAllocations.try_emplace(
 		addr.guestAddr,
 		Allocation {
+			GuestMemoryRange{
+				addr.guestAddr,
+				allocSize,
+				align
+			},
 			cid,
-			addr.guestAddr,
-			allocSize
 		}
 	);
+
+	return CELL_OK;
+}
+
+int
+MemoryManager::MemFree(
+	addr_t addr) {
+	if (!addr.guestAddr) return CELL_EINVAL;
+
+	std::lock_guard lock{ mMcLock };
+	const auto& pair{ mMemAllocations.find(addr.guestAddr) };
+	if (pair == mMemAllocations.end()) return CELL_ESRCH;
+
+	//TODO: If mmapper mappings contains(addr.guestAddr) return CELL_EINVAL;
+
+	const Allocation alloc{ pair->second };
+	MemoryContainer container{};
+	if (alloc.cid == 0) container = mDefaultContainer;
+	else {
+		container = *GetMemContainer(alloc.cid);
+	}
+
+	container.Free(alloc.range.size);
+	mMemory.Free(alloc.range.address.guestAddr, alloc.range.size);
+	mMemAllocations.erase(pair);
 
 	return CELL_OK;
 }
