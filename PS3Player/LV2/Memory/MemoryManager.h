@@ -18,9 +18,9 @@ struct MemoryContainer {
 
     bool TryAllocate(uint64_t psize) {
         if (psize > Available()) return false;
-        
+
         usedSize += psize;
-        
+
         return true;
     }
 
@@ -39,7 +39,15 @@ struct SharedMemoryObj {
     HANDLE                  section{};
     uint64_t                key{};
     uint32_t                mapCount{};
-    GuestMemoryRange        range{};
+    GuestMemoryRange        range{};    // size + page size, a shared object has no address
+
+    SharedMemoryObj() = default;
+    SharedMemoryObj(const SharedMemoryObj&) = delete;
+    SharedMemoryObj& operator=(const SharedMemoryObj&) = delete;
+
+    ~SharedMemoryObj() {
+        if (section) CloseHandle(section);
+    }
 };
 
 struct SharedMemoryMapping {
@@ -57,7 +65,7 @@ class MemoryManager {
 public:
     MemoryManager();
 
-	int VmMemoryMap(
+    int VmMemoryMap(
         uint64_t vsize,
         uint64_t psize,
         sys_memory_container_t cid,
@@ -87,12 +95,18 @@ public:
         sys_memory_t& id);
 
     int MMapperFreeSharedMemory(
-        addr_t addr);
+        sys_memory_t id);
 
     int MMapperMapSharedMemory(
         addr_t addr,
         sys_memory_t memId,
         uint64_t flags);
+
+    int MMapperSearchAndMap(
+        addr_t startAddr,
+        sys_memory_t memId,
+        uint64_t flags,
+        addr_t& addr);
 
     int MMapperUnMapSharedMemory(
         addr_t addr,
@@ -127,21 +141,34 @@ public:
     int MemFree(
         addr_t addr);
 
-	GuestMem& GetMemory();
+    GuestMem& GetMemory();
 
     const std::shared_ptr<MemoryContainer> GetMemContainer(uint32_t id);
-    
+
     const MemoryContainer& GetDefaultContainer();
 
 private:
-	GuestMem	                            mMemory{};
-    KernelObjectStorage<MemoryContainer>    mMemContainers{};
-    MemoryContainer                         mDefaultContainer{ 0x10000000 };
-    std::map<uint32_t, Allocation>          mMemAllocations{};
-    std::mutex                              mMcLock{};
+    // Both expect mLock to be held.
+    int createShared(
+        MemoryContainer& container,
+        sys_memory_container_t cid,
+        uint64_t key,
+        uint64_t size,
+        uint64_t align,
+        sys_memory_t& id);
+
+    bool mapShared(
+        uint32_t addr,
+        sys_memory_t memId,
+        SharedMemoryObj& obj);
+
+    GuestMem                                        mMemory{};
+    std::mutex                                      mLock{};    // guards everything below
+    KernelObjectStorage<MemoryContainer>            mMemContainers{};
+    MemoryContainer                                 mDefaultContainer{ 0x10000000 };
+    std::map<uint32_t, Allocation>                  mMemAllocations{};
 
     KernelObjectStorage<SharedMemoryObj>            mSharedMemObjs{};
-    std::map<addr_t, GuestMemoryRange>              mMmReservations{};
-    std::unordered_map<addr_t, SharedMemoryMapping> mMappings{};
-    std::mutex                                      mMmLock{};
+    std::map<uint32_t, GuestMemoryRange>            mMmReservations{};
+    std::map<uint32_t, SharedMemoryMapping>         mMappings{};
 };

@@ -10,7 +10,6 @@
 Process::~Process() {
 	_sys_release_tls_memory(mPPU);
 	mPrx.Reset();	// writes guest memory, so before Release()
-	mMemory.Release();
 }
 
 bool

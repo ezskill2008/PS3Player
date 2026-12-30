@@ -1,35 +1,42 @@
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 
-#include <map>
-#include <unordered_map>
-#include <mutex>
-#include <limits>
 #include <Windows.h>
 
-struct allocation {
-    uint32_t start{};
-    uint32_t size{};
-};
+int
+sys_memory_container_create(
+    PPUThread& thread,
+    be<sys_memory_container_t>* cid,
+    size_t yield_size) {
+    if (!thread.mem.IsCommitted(cid, sizeof(sys_memory_container_t))) return CELL_EACCES;
 
-struct SharedMem {
-    HANDLE section{};
-    uint32_t size{};
-    uint32_t mapCount{};
-};
+    sys_memory_container_t id{};
 
-struct Mapping {
-    uint32_t memId{};
-    uint32_t size{};
-};
+    const int r{ thread.kernel.mMemory.MemContainerCreate(id, yield_size) };
 
-std::map<uint32_t, allocation>          gMemAllocations{};
-std::mutex                              gMutex{};
+    if (r == CELL_OK) {
+        *cid = id;
+    }
 
-std::unordered_map<uint32_t, SharedMem> gMmShared{};
-std::unordered_map<uint32_t, Mapping>   gMmMappings{};
-std::mutex                              gMmLock{};
+    return r;
+}
 
-uint32_t                                gMmNextId{ 1 };
+int
+sys_memory_container_destroy(
+    PPUThread& thread,
+    sys_memory_container_t cid) {
+    return thread.kernel.mMemory.MemContainerDestroy(cid);
+}
+
+int
+sys_mmapper_free_shared_memory(
+    PPUThread& thread,
+    sys_memory_t id) {
+#if LV2_ENABLE_ARG_LOGGING
+    printf("sys_mmapper_free_shared_memory(%u)\n", id);
+#endif
+
+    return thread.kernel.mMemory.MMapperFreeSharedMemory(id);
+}
 
 int
 sys_mmapper_allocate_address(
@@ -39,39 +46,32 @@ sys_mmapper_allocate_address(
     uint32_t alignment,
     be<uint32_t>* alloc_addr) {
 
-    if (!size)
-        return CELL_EINVAL;
+#if LV2_ENABLE_ARG_LOGGING
+    printf("sys_mmapper_allocate_address(%u)\n", size);
+#endif
 
     if (!thread.guestMem->IsCommitted(
         alloc_addr, sizeof(uint32_t)))
         return CELL_EFAULT;
 
-    if (!alignment)
-        alignment = GuestMem::kPageSize;
+    addr_t addr{};
+    const int r{ thread.kernel.mMemory.MMapperAllocateAddress(size, flags, alignment, addr) };
+    if (r != CELL_OK) return r;
 
-    const uint32_t addr{
-        thread.guestMem->ReserveArea(size, alignment)
-    };
-
-    if (!addr)
-        return CELL_ENOMEM;
-
-    {
-        std::lock_guard lock{ gMutex };
-
-        gMemAllocations.emplace(
-            addr,
-            allocation{ addr, size }
-        );
-    }
-
-#if LV2_ENABLE_ARG_LOGGING
-    printf("sys_mmapper_allocate_address(%u)->%08X\n", size, addr);
-#endif
-
-    *alloc_addr = addr;
+    *alloc_addr = addr.guestAddr;
 
     return CELL_OK;
+}
+
+int
+sys_mmapper_free_address(
+    PPUThread& thread, 
+    sys_addr_t start_addr) {
+#if LV2_ENABLE_ARG_LOGGING
+    printf("sys_mmapper_free_address(%u)\n", start_addr.guestAddr);
+#endif
+
+    return thread.kernel.mMemory.MMapperFreeAddress(start_addr);
 }
 
 int
@@ -86,46 +86,18 @@ sys_mmapper_allocate_shared_memory(
     printf("sys_mmapper_allocate_shared_memory(%llu)\n", size);
 #endif
 
-    const uint64_t align{
-        (flags & SYS_MEMORY_PAGE_SIZE_64K)
-            ? 0x10000ull
-            : 0x100000ull
-    };
-
-    if (!size || size % align || size > 0x10000000ull)
-        return CELL_EINVAL;
-
     if (!thread.guestMem->IsCommitted(memId, sizeof(sys_memory_t)))
         return CELL_EFAULT;
 
-    //////////////
-
-    HANDLE section{
-        CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            nullptr,
-            PAGE_READWRITE,
-            0,
-            static_cast<DWORD>(size),
-            nullptr
-        )
+    const uint32_t align{
+        (flags & SYS_MEMORY_PAGE_SIZE_64K)
+            ? GuestMem::kMemoryAlign64K
+            : GuestMem::kMemoryAlign1M
     };
 
-    if (!section)
-        return CELL_ENOMEM;
-
-    std::lock_guard lock{ gMmLock };
-
-    const uint32_t id{ gMmNextId++ };
-
-    gMmShared.emplace(
-        id,
-        SharedMem{
-            section,
-            static_cast<uint32_t>(size),
-            0
-        }
-    );
+    sys_memory_t id{};
+    const int r{ thread.kernel.mMemory.MMapperAllocateSharedMemory(ipcKey, size, align, id) };
+    if (r != CELL_OK) return r;
 
     *memId = id;
 
@@ -145,38 +117,7 @@ sys_mmapper_map_shared_memory(
         addr, memId);
 #endif
 
-    std::scoped_lock lock{ gMutex, gMmLock };
-
-    auto shmIt{ gMmShared.find(memId) };
-
-    if (shmIt == gMmShared.end())
-        return CELL_ESRCH;
-
-    auto allocIt{ gMemAllocations.find(addr) };
-
-    if (allocIt == gMemAllocations.end())
-        return CELL_EINVAL;
-
-    if (allocIt->second.size < shmIt->second.size)
-        return CELL_EINVAL;
-
-    if (gMmMappings.contains(addr))
-        return CELL_EINVAL;
-
-    SharedMem& shm{ shmIt->second };
-
-    if (!thread.guestMem->MapShared(
-        addr, shm.section, shm.size))
-        return CELL_EINVAL;
-
-    gMmMappings.emplace(
-        addr,
-        Mapping{ memId, shm.size }
-    );
-
-    ++shm.mapCount;
-
-    return CELL_OK;
+    return thread.kernel.mMemory.MMapperMapSharedMemory(addr, memId, flags);
 }
 
 
@@ -193,41 +134,11 @@ sys_mmapper_unmap_shared_memory(
     if (!thread.guestMem->IsCommitted(memId, sizeof(sys_memory_t)))
         return CELL_EFAULT;
 
-    std::scoped_lock lock{ gMutex, gMmLock };
+    sys_memory_t id{};
+    const int r{ thread.kernel.mMemory.MMapperUnMapSharedMemory(addr, &id) };
+    if (r != CELL_OK) return r;
 
-    auto mapIt{ gMmMappings.find(addr) };
-
-    if (mapIt == gMmMappings.end())
-        return CELL_EINVAL;
-
-    const Mapping mapping{ mapIt->second };
-
-    auto shmIt{ gMmShared.find(mapping.memId) };
-
-    if (shmIt == gMmShared.end())
-        return CELL_EINVAL;
-
-    auto allocIt{ gMemAllocations.find(addr) };
-
-    if (allocIt == gMemAllocations.end())
-        return CELL_EINVAL;
-
-    const uint32_t reservedSize{ allocIt->second.size };
-
-    if (!thread.guestMem->UnmapShared(addr, mapping.size))
-        return CELL_EINVAL;
-
-    // Release the original reservation as well.
-    if (!thread.guestMem->ReleasePages(addr, reservedSize))
-        return CELL_EINVAL;
-
-    if (shmIt->second.mapCount)
-        --shmIt->second.mapCount;
-
-    gMemAllocations.erase(allocIt);
-    gMmMappings.erase(mapIt);
-
-    *memId = mapping.memId;
+    *memId = id;
 
     return CELL_OK;
 }
@@ -246,53 +157,16 @@ sys_mmapper_search_and_map(
         start_addr, mem_id);
 #endif
 
-    constexpr uint64_t kAlignment{ 0x10000 };
-    constexpr uint64_t kAddressLimit{ 0x100000000ull };
-
     if (!thread.guestMem->IsCommitted(alloc_addr, sizeof(uint32_t)))
         return CELL_EFAULT;
 
-    std::scoped_lock lock{ gMutex, gMmLock };
+    addr_t addr{};
+    const int r{ thread.kernel.mMemory.MMapperSearchAndMap(start_addr, mem_id, flags, addr) };
+    if (r != CELL_OK) return r;
 
-    auto shmIt{ gMmShared.find(mem_id) };
+    *alloc_addr = addr.guestAddr;
 
-    if (shmIt == gMmShared.end())
-        return CELL_ESRCH;
-
-    SharedMem& shm{ shmIt->second };
-
-    if (!shm.section || !shm.size)
-        return CELL_EINVAL;
-
-    const uint64_t size{ shm.size };
-
-    uint64_t candidate{
-        (static_cast<uint64_t>(start_addr) + kAlignment - 1)
-        & ~(kAlignment - 1)
-    };
-
-    auto area{ gMemAllocations.upper_bound(start_addr) };
-    if (area == gMemAllocations.begin())
-        return CELL_EINVAL;
-    --area;
-
-    const uint64_t end{ uint64_t{ area->first } + area->second.size };
-
-    for (uint64_t at{ (uint64_t{ start_addr } + kAlignment - 1) & ~(kAlignment - 1) };
-        at + size <= end; at += kAlignment) {
-        const uint32_t addr{ static_cast<uint32_t>(at) };
-
-        // fails unless the whole range is unmapped Area pages
-        if (!thread.guestMem->MapShared(addr, shm.section, shm.size))
-            continue;
-
-        gMmMappings.emplace(addr, Mapping{ mem_id, shm.size });
-        ++shm.mapCount;
-        *alloc_addr = addr;
-        return CELL_OK;
-    }
-
-    return CELL_ENOMEM;
+    return CELL_OK;
 }
 
 
@@ -336,31 +210,31 @@ sys_memory_free(
     return thread.kernel.mMemory.MemFree(start_addr);
 }
 
-/////////////////////// FINAL //////////////////////////////////
-
 int
-sys_memory_container_create(
+sys_memory_allocate_from_container(
     PPUThread& thread, 
-    be<sys_memory_container_t>* cid, 
-    size_t yield_size) {
-    if (!thread.mem.IsCommitted(cid, sizeof(sys_memory_container_t))) return CELL_EACCES;
-    
-    sys_memory_container_t id{};
+    uint64_t size, 
+    sys_memory_container_t container, 
+    uint64_t flags, 
+    be<uint32_t>* alloc_addr) {
 
-    const int r{ thread.kernel.mMemory.MemContainerCreate(id, yield_size) };
+#if LV2_ENABLE_ARG_LOGGING
+    printf("sys_memory_allocate_from_container(%llu, %u)\n", size, container);
+#endif
 
-    if (r == CELL_OK) {
-        *cid = id;
-    }
+    const uint32_t align{
+    (flags & SYS_MEMORY_PAGE_SIZE_64K)
+        ? GuestMem::kMemoryAlign64K
+        : GuestMem::kMemoryAlign1M
+    };
 
-    return r;
-}
+    addr_t addr{};
+    const int r{ thread.kernel.mMemory.MemAllocateFromContainer(size, container, align, addr) };
+    if (r != CELL_OK) return r;
 
-int
-sys_memory_container_destroy(
-    PPUThread& thread, 
-    sys_memory_container_t cid) {
-    return thread.kernel.mMemory.MemContainerDestroy(cid);
+    *alloc_addr = addr.guestAddr;
+
+    return CELL_OK;
 }
 
 int
@@ -389,6 +263,36 @@ sys_memory_get_user_memory_size(
 
     mem_info->total_user_memory = static_cast<uint32_t>(container.totalSize);
     mem_info->available_user_memory = static_cast<uint32_t>(container.Available());
+
+    return CELL_OK;
+}
+
+int
+sys_mmapper_allocate_memory_from_container(
+    PPUThread& thread, 
+    uint64_t size, 
+    sys_memory_container_t container, 
+    uint64_t flags, 
+    be<sys_memory_t>* mem_id) {
+
+#if LV2_ENABLE_ARG_LOGGING
+    printf("sys_mmapper_allocate_memory_from_container(%llu, u)\n", size, container);
+#endif
+
+    if (!thread.guestMem->IsCommitted(mem_id, sizeof(sys_memory_t)))
+        return CELL_EFAULT;
+
+    const uint32_t align{
+        (flags & SYS_MEMORY_PAGE_SIZE_64K)
+            ? GuestMem::kMemoryAlign64K
+            : GuestMem::kMemoryAlign1M
+    };
+
+    sys_memory_t id{};
+    const int r{ thread.kernel.mMemory.MMapperAllocateSharedMemoryFromContainer(size, container, align, id) };
+    if (r != CELL_OK) return r;
+
+    *mem_id = id;
 
     return CELL_OK;
 }

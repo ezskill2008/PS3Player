@@ -12,12 +12,29 @@ struct sys_memory_info_t {
 	be<uint32_t>	available_user_memory;
 };
 
+int sys_memory_container_create(
+	PPUThread& thread,
+	be<sys_memory_container_t>* cid,
+	size_t yield_size);
+
+int sys_memory_container_destroy(
+	PPUThread& thread,
+	sys_memory_container_t cid);
+
+int sys_mmapper_free_shared_memory(
+	PPUThread& thread,
+	sys_memory_t id);
+
 int sys_mmapper_allocate_address(
 	PPUThread& thread,
 	uint32_t size,
 	uint64_t flags,
 	uint32_t alignment,
 	be<uint32_t>* alloc_addr);
+
+int sys_mmapper_free_address(
+	PPUThread& thread,
+	sys_addr_t start_addr);
 
 int sys_mmapper_allocate_shared_memory(
 	PPUThread& thread,
@@ -44,6 +61,11 @@ int sys_mmapper_search_and_map(
 	uint64_t flags, 
 	be<uint32_t>* alloc_addr);
 
+int sys_memory_container_get_size(
+	PPUThread& thread,
+	sys_memory_info_t* mem_info, 
+	sys_memory_container_t cid);
+
 int sys_memory_allocate(
 	PPUThread& thread,
 	size_t size, 
@@ -54,22 +76,20 @@ int sys_memory_free(
 	PPUThread& thread,
 	uint32_t start_addr);
 
-/////////////////////// FINAL //////////////////////////////////
-
-int sys_memory_container_create(
+int sys_memory_allocate_from_container(
 	PPUThread& thread,
-	be<sys_memory_container_t>* cid,
-	size_t yield_size);
-
-int sys_memory_container_destroy(
-	PPUThread& thread,
-	sys_memory_container_t cid);
-
-int sys_memory_container_get_size(
-	PPUThread& thread,
-	sys_memory_info_t* mem_info, 
-	sys_memory_container_t cid);
+	size_t size, 
+	sys_memory_container_t container, 
+	uint64_t flags, 
+	be<uint32_t>* alloc_addr);
 
 int sys_memory_get_user_memory_size(
 	PPUThread& thread,
 	sys_memory_info_t* mem_info);
+
+int sys_mmapper_allocate_memory_from_container(
+	PPUThread& thread,
+	size_t size, 
+	sys_memory_container_t container, 
+	uint64_t flags, 
+	be<sys_memory_t>* mem_id);

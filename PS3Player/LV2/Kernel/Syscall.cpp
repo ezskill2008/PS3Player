@@ -76,7 +76,7 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[172] = &functionBinding<sys_spu_thread_initialize>;
 
     arr[330] = &functionBinding<sys_mmapper_allocate_address>;
-    
+    arr[331] = &functionBinding<sys_mmapper_free_address>;
     arr[332] = &functionBinding<sys_mmapper_allocate_shared_memory>;
     
     arr[334] = &functionBinding<sys_mmapper_map_shared_memory>;
@@ -84,10 +84,17 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     
     arr[337] = &functionBinding<sys_mmapper_search_and_map>;
     
+    arr[341] = &functionBinding<sys_memory_container_create>;
+    arr[342] = &functionBinding<sys_memory_container_destroy>;
+    arr[343] = &functionBinding<sys_memory_container_get_size>;
+    
     arr[348] = &functionBinding<sys_memory_allocate>;
     arr[349] = &functionBinding<sys_memory_free>;
+    arr[350] = &functionBinding<sys_memory_allocate_from_container>;
     
     arr[352] = &functionBinding<sys_memory_get_user_memory_size>;
+    
+    arr[362] = &functionBinding<sys_mmapper_allocate_memory_from_container>;
 
     arr[403] = &functionBinding<sys_tty_write>;
     
@@ -107,14 +114,6 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[871] = &functionBinding<sys_ss_access_control_engine>;
     
     arr[988] = &functionBinding<sys_dbg_ppu_exception_handler>;
-
-    /////////////////////// FINAL //////////////////////////////////
-    arr[324] = &functionBinding<sys_memory_container_create>;
-    arr[325] = &functionBinding<sys_memory_container_destroy>;
-    
-    arr[341] = &functionBinding<sys_memory_container_create>;
-    arr[342] = &functionBinding<sys_memory_container_destroy>;
-    arr[343] = &functionBinding<sys_memory_container_get_size>;
 
     return arr;
 }
