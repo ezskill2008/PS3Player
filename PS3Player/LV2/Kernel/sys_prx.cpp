@@ -6,6 +6,7 @@
 constexpr std::string_view kHleModules[]{
 	"libsysutil.sprx",
 	"libsysutil_np_trophy.sprx",
+	"libgcm_sys.sprx",
 };
 
 int
@@ -182,4 +183,20 @@ sys_prx_get_module_list(
 	pInfo->count = 0;
 
 	return CELL_OK;
+}
+
+sys_prx_id_t
+sys_prx_get_module_id_by_name(
+	PPUThread& thread, 
+	const char* name, 
+	sys_prx_flags_t flags, 
+	sys_prx_get_module_id_by_name_option_t* pOpt) {
+#if LV2_ENABLE_ARG_LOGGING
+	printf("sys_prx_get_module_id_by_name(name:%s, flags:%u)\n", name, flags);
+#endif
+
+	auto id{ thread.kernel.mPrx.FindModule(name) };
+	if (!id.has_value()) return CELL_PRX_ERROR_UNKNOWN_MODULE;
+	
+	return id.value();
 }

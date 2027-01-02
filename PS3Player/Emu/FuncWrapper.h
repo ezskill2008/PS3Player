@@ -1,5 +1,4 @@
 #pragma once
-#include <PS3Player/Emu/PPU/PPU.h>
 
 typedef void(*PPUWrapFunc)(PPUThread&);
 

@@ -1,4 +1,5 @@
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
+#include <PS3Player/Emu/PPU/PPU.h>
 
 #include <algorithm>
 #include <chrono>

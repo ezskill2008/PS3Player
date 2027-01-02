@@ -1,4 +1,5 @@
 #include <PS3Player/LV2/Kernel/sys_tty.h>
+#include <PS3Player/Emu/PPU/PPU.h>
 
 int
 sys_tty_write(

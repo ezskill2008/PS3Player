@@ -1,6 +1,7 @@
 #include <PS3Player/LV2/Module/PrxManager.h>
 #include <PS3Player/Emu/Module/Elf.h>
 #include <PS3Player/Emu/Module/Nid.h>
+#include <PS3Player/Emu/PPU/PPU.h>
 #include <PS3Player/Emu/Process.h>
 
 #include <libPs3Core/Include/IO/StreamReader.h>

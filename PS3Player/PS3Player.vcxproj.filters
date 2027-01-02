@@ -123,7 +123,7 @@
     <ClCompile Include="Emu\SPU\SPUMemory.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LV2\Memory\MemoryManager.cpp">
+    <ClCompile Include="LV2\Kernel\sys_ppu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -260,10 +260,10 @@
     <ClInclude Include="LV2\Kernel.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LV2\Memory\MemoryManager.h">
+    <ClInclude Include="LV2\KernelTypes.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LV2\KernelTypes.h">
+    <ClInclude Include="LV2\Kernel\sys_ppu.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

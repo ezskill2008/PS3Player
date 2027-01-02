@@ -6,6 +6,7 @@
 #include <PS3Player/LV2/Kernel/sys_event.h>
 #include <PS3Player/LV2/Kernel/sys_memory.h>
 #include <PS3Player/LV2/Kernel/sys_mutex.h>
+#include <PS3Player/LV2/Kernel/sys_ppu.h>
 #include <PS3Player/LV2/Kernel/sys_process.h>
 #include <PS3Player/LV2/Kernel/sys_prx.h>
 #include <PS3Player/LV2/Kernel/sys_semaphore.h>
@@ -32,7 +33,14 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     
     arr[30] = &functionBinding<_sys_process_get_paramsfo>;
     
+    arr[52] = &functionBinding<sys_ppu_thread_create>;
+    arr[53] = &functionBinding<sys_ppu_thread_start>;
+    
     arr[82] = &functionBinding<sys_event_flag_create>;
+    arr[83] = &functionBinding<sys_event_flag_destroy>;
+    
+    arr[85] = &functionBinding<sys_event_flag_wait>;
+    arr[86] = &functionBinding<sys_event_flag_trywait>;
     
     arr[90] = &functionBinding<sys_semaphore_create>;
     arr[91] = &functionBinding<sys_semaphore_destroy>;
@@ -64,6 +72,15 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     
     arr[128] = &functionBinding<sys_event_queue_create>;
     
+    arr[130] = &functionBinding<sys_event_queue_receive>;
+    
+    arr[134] = &functionBinding<sys_event_port_create>;
+    
+    arr[136] = &functionBinding<sys_event_port_connect_local>;
+    
+    arr[138] = &functionBinding<sys_event_port_send>;
+    
+    arr[140] = &functionBinding<sys_event_port_connect_ipc>;
     arr[141] = &functionBinding<sys_timer_usleep>;
     arr[142] = &functionBinding<sys_timer_sleep>;
     
@@ -74,6 +91,10 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[170] = &functionBinding<sys_spu_thread_group_create>;
     
     arr[172] = &functionBinding<sys_spu_thread_initialize>;
+    
+    arr[185] = &functionBinding<sys_spu_thread_group_connect_event>;
+    
+    arr[251] = &functionBinding<sys_spu_thread_group_connect_event_all_threads>;
 
     arr[330] = &functionBinding<sys_mmapper_allocate_address>;
     arr[331] = &functionBinding<sys_mmapper_free_address>;
@@ -110,6 +131,8 @@ constexpr std::array<PPUWrapFunc, 1024> getFunctionTable() {
     arr[486] = &functionBinding<sys_prx_register_library>;
     
     arr[494] = &functionBinding<sys_prx_get_module_list>;
+    
+    arr[496] = &functionBinding<sys_prx_get_module_id_by_name>;
 
     arr[871] = &functionBinding<sys_ss_access_control_engine>;
     

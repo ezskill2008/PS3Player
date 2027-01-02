@@ -1,12 +1,12 @@
 #pragma once
 #include <PS3Player/Emu/PPU/PPUInstructions.h>
-#include <PS3Player/LV2/Kernel.h>
-#include <PS3Player/LV2/Kernel/SysTypes.h>
 #include <PS3Player/Emu/VecHelpers.h>
+#include <PS3Player/LV2/Kernel.h>
 
 #include <bit>
 
 class Process;
+class Kernel;
 
 struct PPUTraceEntry {
 	uint32_t	cia{ 0 };
@@ -60,3 +60,5 @@ typedef struct PPUThread {
 
 bool PPUCycle(
 	PPUThread& ppu);
+
+#include <PS3Player/Emu/FuncWrapper.h>

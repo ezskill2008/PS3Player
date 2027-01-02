@@ -288,3 +288,5 @@ inline int stubReturningOk(const char* name) {
 #define CELL_ESDKVER		0x8001003C // Incorrect version in sys_load_param
 #define CELL_ENOLICDISC	    0x8001003D // Pointer is null. Similar than 0x8001003E but with some PARAM.SFO parameter (TITLE_ID?) embedded.
 #define CELL_ENOLICENT	    0x8001003E // Pointer is null
+
+#define CELL_PRX_ERROR_UNKNOWN_MODULE   0x8001112E

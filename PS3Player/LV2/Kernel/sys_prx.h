@@ -35,6 +35,10 @@ typedef struct sys_prx_get_module_list_t {
 	be<uint32_t> levellist;
 } sys_prx_get_module_list_t;
 
+typedef struct sys_prx_get_module_id_by_name_option_t {
+
+} sys_prx_get_module_id_by_name_option_t;
+
 int sys_prx_stub_462(
 	PPUThread& thread,
 	uint8_t* block);
@@ -78,3 +82,9 @@ int sys_prx_get_module_list(
 	PPUThread& thread,
 	uint64_t flags,
 	sys_prx_get_module_list_t* pInfo);
+
+sys_prx_id_t sys_prx_get_module_id_by_name(
+	PPUThread& thread,
+	const char* name,
+	sys_prx_flags_t flags,
+	sys_prx_get_module_id_by_name_option_t* pOpt);

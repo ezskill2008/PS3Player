@@ -17,8 +17,6 @@ Process::Init() {
 	mPPU.process = this;
 	mPPU.guestMem = &mMemory;
 
-	if (!mPrx.Init()) return false;
-
 	return RegisterHLELibs(mPrx);
 }
 

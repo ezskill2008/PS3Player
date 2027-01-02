@@ -1,10 +1,12 @@
 #pragma once
 #include <PS3Player/LV2/Module/ElfLoader.h>
 #include <PS3Player/LV2/Module/StubAllocator.h>
-#include <PS3Player/Emu/FuncWrapper.h>
-#include <PS3Player/Emu/PPU/PPU.h>
 
 #include <span>
+#include <unordered_map>
+
+typedef struct PPUThread PPUThread;
+typedef void(*PPUWrapFunc)(PPUThread&);
 
 using ModuleId = uint32_t;
 using LibraryId = uint32_t;
@@ -228,7 +230,12 @@ public:
 	constexpr static uint32_t kStubSize{ 0x10 };
 	constexpr static uint32_t kMaxStubCount{ 0x10000 };
 
-	explicit PRXManager(GuestMem& memory) : mMemory(memory) {}
+	explicit PRXManager(GuestMem& memory) : mMemory(memory) {
+		if (!Init()) {
+			printf("Failed to initialize PRXManager()!\n");
+		}
+	}
+
 	~PRXManager();
 
 	PRXManager(const PRXManager&) = delete;

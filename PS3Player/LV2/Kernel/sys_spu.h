@@ -1,20 +1,17 @@
 #pragma once
 #include <PS3Player/LV2/Kernel/SysTypes.h>
+#include <PS3Player/LV2/Kernel/sys_event.h>
 
 typedef uint32_t sys_spu_thread_group_t;
-
 typedef uint32_t sys_spu_thread_t;
 
 typedef struct sys_spu_thread_group_attribute_t {
-
 } sys_spu_thread_group_attribute_t;
 
 typedef struct sys_spu_thread_attribute_t {
-
 } sys_spu_thread_attribute_t;
 
 typedef struct sys_spu_thread_argument_t {
-
 } sys_spu_thread_argument_t;
 
 typedef struct sys_spu_segment {
@@ -35,7 +32,6 @@ typedef struct sys_spu_image {
 	int                nsegs;       /* number of valid segments */
 } sys_spu_image_t;
 
-
 int sys_spu_thread_group_create(
 	PPUThread& thread,
 	be<sys_spu_thread_group_t>* id,
@@ -51,3 +47,22 @@ int sys_spu_thread_initialize(
 	sys_spu_image_t* img, 
 	sys_spu_thread_attribute_t* attr, 
 	sys_spu_thread_argument_t* arg);
+
+int sys_spu_thread_group_connect_event(
+	PPUThread& thread,
+	sys_spu_thread_group_t id,
+	sys_event_queue_t eq,
+	sys_event_type_t et);
+
+int sys_spu_thread_group_connect_event_all_threads(
+	PPUThread& thread,
+	sys_spu_thread_group_t id,
+	sys_event_queue_t eq,
+	uint64_t req,
+	uint8_t* spup);
+
+class SpuManager {
+public:
+
+private:
+};

@@ -40,7 +40,7 @@ public:
 	uint32_t		mNextPrxAddr{ kPrxBase };
 	TlsTemplate		mTlsTemplate{};
 	PPUThread		mPPU;
-	PRXManager		mPrx{ mMemory };
+	PRXManager&		mPrx{ mEmu.mKernel.mPrx };
 	LoadedELF		mEboot{};
 	LoadedELF		mLibLv2{};
 	uint32_t		mProcId{ 3 };//Random test value for now

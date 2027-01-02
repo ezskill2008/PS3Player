@@ -1,5 +1,6 @@
 #pragma once
-#include <PS3Player/LV2/Kernel/Syscall.h>
+#include <libPs3Core/Include/BitTypes.h>
+#include <PS3Player/LV2/KernelTypes.h>
 
 #include <mutex>
 #include <thread>
@@ -8,6 +9,9 @@
 #include <unordered_set>
 
 #define LV2_ENABLE_ARG_LOGGING 1
+#define LV2_ENABLE_OBJ_LOGGING 1
+
+struct PPUThread;
 
 typedef addr_t sys_addr_t;
 
